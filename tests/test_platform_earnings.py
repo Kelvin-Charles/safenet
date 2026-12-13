@@ -84,6 +84,24 @@ c.get('/platform/earnings')
 with app.app_context():
     assert PlatformWithdrawal.query.filter_by(payout_id='po-x').one().status == 'failed'
     assert appmod._platform_profit()['available'] == 3100
+# two confirms at once (a double tap): the second must see the first one's send, not the row as it loaded it
+from datetime import timedelta
+from sqlalchemy import text
+with app.app_context():
+    pw = PlatformWithdrawal(amount=Decimal(1000), method='mobile', phone='255712999888', status='verifying',
+                            otp_expires_at=datetime.utcnow() + timedelta(minutes=5))
+    db.session.add(pw); db.session.flush(); pw.otp_hash = appmod._platform_code_hash(pw, '123456'); db.session.commit(); RID = pw.id
+real = appmod.hmac.compare_digest
+def other_request_sent_it(a, b):          # the other request finishes while this one checks the code
+    if len(a) != 64:                      # the CSRF check comes first: not that one
+        return real(a, b)
+    db.session.connection().execute(text('UPDATE platform_withdrawals SET status = :s WHERE id = :i'), {'s': 'sending', 'i': RID})   # SQL, not the ORM: the copy SafeNet loaded stays as it was
+    return real(a, b)
+appmod.hmac.compare_digest = other_request_sent_it
+n = len(sent)
+c.post(f'/platform/earnings/{RID}/confirm', data={'csrf_token': tok(cp), 'code': '123456'})
+appmod.hmac.compare_digest = real
+assert len(sent) == n, 'sent twice'
 # without PLATFORM_PHONE it can't be done at all
 appmod.Config.PLATFORM_PHONE = ''
 assert 'PLATFORM_PHONE' in html.unescape(c.get('/platform/earnings').text)

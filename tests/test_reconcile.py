@@ -16,7 +16,11 @@ pay = lambda ref, gross, fee, status='completed', when=now: {
 PAYS = [pay('SNAAAAAAAAAAA1', 1025, 25), pay('SNAAAAAAAAAAA2', 2050, 50), pay('SBAAAAAAAAAAA1', 10000, 250),
         pay('SNAAAAAAAAAAA3', 1025, 25),                       # Snippe completed it, SafeNet has it failed
         pay('ORDER-77', 50000, 1250), pay('', 9000, 200),      # other projects on the same account
-        pay('SNAAAAAAAAAAA4', 1025, 25, 'failed')]
+        pay('SNAAAAAAAAAAA4', 1025, 25, 'failed'),
+        # cancelled at Snippe: one never paid again (at the Hostel site), one paid again 10 minutes later
+        dict(pay('SNAAAAAAAAAAA5', 2050, 50, 'cancelled', now - timedelta(minutes=90)), customer={'phone': '+255712000005'}, channel={'provider': 'airtel'}),
+        dict(pay('SNAAAAAAAAAAA6', 1025, 25, 'cancelled', now - timedelta(minutes=40)), customer={'phone': '+255712000006'}, channel={'provider': 'mpesa'}),
+        dict(pay('SNAAAAAAAAAAA7', 1025, 25, 'completed', now - timedelta(minutes=30)), customer={'phone': '+255712000006'})]
 OUTS = [{'reference': 'po-1', 'status': 'completed', 'created_at': iso(now), 'metadata': {'order_reference': 'WD1XAAAAAA'},
          'amount': money(1500), 'fees': money(500), 'total': money(2000)},
         {'reference': 'po-x', 'status': 'completed', 'created_at': iso(now), 'metadata': {'payroll': 'P1'},
@@ -29,16 +33,18 @@ import app as appmod
 appmod.send_sms_async = lambda *a, **k: None
 from app import app, db
 import migrations
-from models import Admin, Tenant, Payment, SubscriptionPayment, Withdrawal
+from models import Admin, Site, Tenant, Payment, SubscriptionPayment, Withdrawal
 app.config.update(TESTING=True)
 tok = lambda h: re.search(r'name="csrf_token"[^>]*value="([^"]+)"', h).group(1)
 with app.app_context():
     db.create_all(); migrations.run()
     t = Tenant(name='JRIIT', slug='jriit', status='active'); db.session.add(t); db.session.flush(); TID = t.id
     a = Admin(username='boss', email='b@x.tz', role='owner', is_superadmin=True, email_verified_at=now); a.set_password('password1'); db.session.add(a)
+    hostel = Site(tenant_id=TID, name='Hostel'); db.session.add(hostel); db.session.flush()
     for ref, status, price in (('SNAAAAAAAAAAA1', 'paid', 1000), ('SNAAAAAAAAAAA2', 'paid', 2000), ('SNAAAAAAAAAAA3', 'failed', 1000),
-                               ('SNAAAAAAAAAAA4', 'paid', 1000)):
-        db.session.add(Payment(tenant_id=TID, reference=ref, package_name='Day', validity_minutes=1440, phone='255712000001',
+                               ('SNAAAAAAAAAAA4', 'paid', 1000), ('SNAAAAAAAAAAA5', 'pending', 2000), ('SNAAAAAAAAAAA6', 'failed', 1000),
+                               ('SNAAAAAAAAAAA7', 'paid', 1000)):
+        db.session.add(Payment(tenant_id=TID, site_id=hostel.id if ref.endswith('5') else None, reference=ref, package_name='Day', validity_minutes=1440, phone='255712000001',
                                amount=Decimal(price), customer_fee=Decimal(price) * Decimal('0.025'), currency='TZS', provider='snippe',
                                provider_account='platform', status=status, provider_id='snp-' + ref, created_at=now - timedelta(hours=2),
                                fee_amount=Decimal(30), net_amount=Decimal(price - 30), paid_at=now if status == 'paid' else None))
@@ -55,9 +61,17 @@ with app.app_context():
     rep = appmod._reconcile_snippe(30)
 s, o = rep['snippe'], rep['ours']
 # only SafeNet's: guest payments 1, 2, 3 (completed), the subscription and the payout; other projects left out
-assert (s['guest_n'], s['guest'], s['sub'], s['fees'], s['out'], s['out_total']) == (3, 4100, 10000, 350, 1500, 2000), s
-assert rep['in_snippe'] == 4100 + 10000 - 350 - 2000
-assert o['guest_n'] == 3 and o['out'] == 1500
+assert (s['guest_n'], s['guest'], s['sub'], s['fees'], s['out'], s['out_total']) == (4, 5125, 10000, 375, 1500, 2000), s
+assert rep['in_snippe'] == 5125 + 10000 - 375 - 2000
+assert o['guest_n'] == 4 and o['out'] == 1500
+# cancelled at Snippe: listed with business, site and network; the one paid again is told apart
+cx = {r['ref']: r for r in rep['cancelled']}
+assert set(cx) == {'SNAAAAAAAAAAA5', 'SNAAAAAAAAAAA6'}, cx
+assert (cx['SNAAAAAAAAAAA5']['business'], cx['SNAAAAAAAAAAA5']['site'], cx['SNAAAAAAAAAAA5']['network']) == ('JRIIT', 'Hostel', 'Airtel Money')
+assert not cx['SNAAAAAAAAAAA5']['retried'] and cx['SNAAAAAAAAAAA6']['retried'] and cx['SNAAAAAAAAAAA6']['site'] is None
+by = {(g['business'], g['site']): g for g in rep['cancelled_by']}
+assert by[('JRIIT', 'Hostel')]['open'] == 2050 and by[('JRIIT', None)]['open'] == 0 and by[('JRIIT', None)]['total'] == 1025
+assert 'Cancelled at Snippe (2' in page and 'not paid again' in page and 'Hostel' in page and 'Check' in page
 whats = {p['ref']: p for p in rep['problems']}
 assert set(whats) == {'SNAAAAAAAAAAA3', 'SNAAAAAAAAAAA4'}, whats
 assert whats['SNAAAAAAAAAAA3']['fix'] == 'SNAAAAAAAAAAA3' and 'not paid in SafeNet' in whats['SNAAAAAAAAAAA3']['what']

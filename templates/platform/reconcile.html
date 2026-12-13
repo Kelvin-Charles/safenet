@@ -74,6 +74,53 @@
     </div>
 </div>
 
+{% set cx = report.cancelled %}
+{% set open_rows = cx|rejectattr('retried')|list %}
+<div class="card mb-3" id="cancelled">
+    <div class="card-header"><i class="bi bi-hourglass-split"></i> Cancelled at Snippe ({{ cx|length }} · {{ tzs(cx|sum(attribute='amount')) }})</div>
+    <div class="card-body">
+        {% if cx %}
+        <p class="small text-muted">Snippe shows these customer payments as <strong>cancelled</strong> ("Payment expired"). Some customers were charged by their network anyway, and Snippe completes those later. <strong>Not paid again</strong>: the same phone did not pay successfully within 2 hours after, so the money may be held at Snippe. When Snippe completes one, press <em>Check</em>: SafeNet settles it (the guest gets the code, or the business the credit).</p>
+        <div class="row mb-3">
+            <div class="col-md-4 mb-2"><div class="stat-card"><div class="stat-value text-warning">{{ tzs(open_rows|sum(attribute='amount')) }}</div><div class="stat-label">Not paid again ({{ open_rows|length }} payments): may be held at Snippe</div></div></div>
+            <div class="col-md-4 mb-2"><div class="stat-card"><div class="stat-value">{{ tzs(cx|sum(attribute='amount') - open_rows|sum(attribute='amount')) }}</div><div class="stat-label">Paid again soon after ({{ cx|length - open_rows|length }} payments)</div></div></div>
+        </div>
+        <h6>By business and site</h6>
+        <div class="table-responsive mb-3">
+            <table class="table table-sm align-middle mb-0">
+                <thead><tr><th>Business</th><th>Site</th><th class="text-end">Not paid again</th><th class="text-end">All cancelled</th></tr></thead>
+                <tbody>
+                    {% for g in report.cancelled_by %}
+                    <tr><td>{{ g.business }}</td><td>{{ g.site or '-' }}</td>
+                        <td class="text-end"><strong>{{ tzs(g.open) }}</strong> <small class="text-muted">({{ g.open_n }})</small></td>
+                        <td class="text-end">{{ tzs(g.total) }} <small class="text-muted">({{ g.n }})</small></td></tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        <h6>Every payment</h6>
+        <div class="table-responsive">
+            <table class="table table-sm align-middle mb-0">
+                <thead><tr><th>When</th><th>Reference</th><th>Business</th><th>Site</th><th>What</th><th>Phone</th><th>Network</th><th class="text-end">Amount</th><th>SafeNet</th><th></th></tr></thead>
+                <tbody>
+                    {% for r in cx %}
+                    <tr class="{{ 'text-muted' if r.retried }}"><td class="text-nowrap">{{ r.at|local('%d %b %H:%M') if r.at else '-' }}</td><td><code>{{ r.ref }}</code></td>
+                        <td>{{ r.business }}</td><td>{{ r.site or '-' }}</td><td>{{ r.kind }}</td><td class="text-nowrap">{{ r.phone or '-' }}</td><td>{{ r.network }}</td>
+                        <td class="text-end">{{ tzs(r.amount) }}</td>
+                        <td>{{ r.safenet }}{% if r.retried %} <span class="badge bg-secondary">paid again</span>{% else %} <span class="badge bg-warning text-dark">not paid again</span>{% endif %}</td>
+                        <td>{% if r.safenet in ('pending', 'failed') %}<form method="POST" action="{{ url_for('platform_reconcile_fix') }}">
+                            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="ref" value="{{ r.ref }}"><input type="hidden" name="period" value="{{ period }}">
+                            <button class="btn btn-sm btn-outline-primary" type="submit" title="Ask Snippe again: if it is completed now, SafeNet settles it">Check</button></form>{% endif %}</td></tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        {% else %}
+        <p class="text-success mb-0"><i class="bi bi-check-circle"></i> No SafeNet payment is cancelled at Snippe in this period.</p>
+        {% endif %}
+    </div>
+</div>
+
 <div class="card">
     <div class="card-header"><i class="bi bi-exclamation-triangle"></i> Differences ({{ report.problems|length }})</div>
     <div class="card-body">

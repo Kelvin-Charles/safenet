@@ -7198,7 +7198,7 @@ def _payments_sync_loop():
 def _refresh_payment(reference, force=False):
     """Checks a pending payment with its provider. Locks the row so a payment is
     fulfilled exactly once even if the webhook and the portal poll race."""
-    payment = Payment.query.filter_by(reference=reference).with_for_update().first()
+    payment = Payment.query.filter_by(reference=reference).with_for_update().populate_existing().first()
     if not payment:
         db.session.rollback()
         return None
@@ -7515,7 +7515,7 @@ def _devices_in_use(username, mac):
 def _gateway_authenticate(tenant, username, password, mac=None, site=None):
     """Same rules FreeRADIUS applies. Returns (ok, message, info)."""
     now = datetime.utcnow()
-    voucher = Voucher.query.filter_by(code=username).with_for_update().first()
+    voucher = Voucher.query.filter_by(code=username).with_for_update().populate_existing().first()
     user = None if voucher else RadUser.query.filter_by(username=username).first()
     owner = voucher.tenant_id if voucher else (user.tenant_id if user else None)
     secret = RadCheck.query.filter_by(username=username, attribute='Cleartext-Password').first()
@@ -7718,7 +7718,7 @@ def clickpesa_webhook():
             elif reference.startswith('DP'):
                 _refresh_deposit(reference, force=True)
             elif reference.startswith('WD'):
-                w = Withdrawal.query.filter_by(payout_ref=reference).with_for_update().first()
+                w = Withdrawal.query.filter_by(payout_ref=reference).with_for_update().populate_existing().first()
                 if w:
                     _refresh_withdrawal(w)
                     db.session.commit()
@@ -9594,7 +9594,7 @@ def request_withdrawal():
     if problem:
         flash(problem, 'danger')
         return redirect(url_for('earnings'))
-    tenant = Tenant.query.filter_by(id=tenant_id()).with_for_update().one()   # one request at a time
+    tenant = Tenant.query.filter_by(id=tenant_id()).with_for_update().populate_existing().one()   # one request at a time
     amount = Decimal(str(form.amount.data))
     balance = withdrawable(tenant.id)
     least = _min_withdrawal(method)
@@ -9712,8 +9712,8 @@ def confirm_withdrawal(wid):
             flash(tr('That code is not right.'), 'danger')
             return redirect(url_for('confirm_withdrawal', wid=w.id))
         # the code is right: check the balance again (one at a time), then pay
-        tenant = Tenant.query.filter_by(id=w.tenant_id).with_for_update().one()
-        w = Withdrawal.query.filter_by(id=wid).with_for_update().one()
+        tenant = Tenant.query.filter_by(id=w.tenant_id).with_for_update().populate_existing().one()
+        w = Withdrawal.query.filter_by(id=wid).with_for_update().populate_existing().one()
         balance = withdrawable(tenant.id)
         if w.amount > balance:
             w.status, w.note, w.otp_hash = 'rejected', 'More than the balance', None
@@ -9723,7 +9723,7 @@ def confirm_withdrawal(wid):
         w.status, w.otp_hash = 'requested', None
         db.session.commit()
         options = _payout_options(w)
-        w = Withdrawal.query.filter_by(id=wid).with_for_update().one()
+        w = Withdrawal.query.filter_by(id=wid).with_for_update().populate_existing().one()
         error = _send_payout_now(w, options[0]) if options else 'No payout service is set up for this kind of withdrawal.'
         if error:
             log.warning('withdrawal %s left for the platform admin: %s', wid, error)
@@ -10188,7 +10188,7 @@ def platform_withdraw_confirm(pid):
             flash('That code is not right.', 'danger')
             return redirect(url_for('platform_withdraw_confirm', pid=pid))
         # the right code: check what's available again (one at a time), then send
-        pw = PlatformWithdrawal.query.filter_by(id=pid).with_for_update().one()
+        pw = PlatformWithdrawal.query.filter_by(id=pid).with_for_update().populate_existing().one()
         if pw.status != 'verifying':
             db.session.rollback()
             return redirect(url_for('platform_earnings'))
@@ -10198,7 +10198,8 @@ def platform_withdraw_confirm(pid):
             db.session.commit()
             flash(f'You can take up to TZS {available:,.0f}.', 'danger')
             return redirect(url_for('platform_earnings'))
-        pw.otp_hash, pw.payout_ref = None, f'PW{pw.id}X{secrets.token_hex(3).upper()}'
+        # one reference per withdrawal: Snippe's idempotency key, so a second send of it is refused
+        pw.otp_hash, pw.payout_ref = None, pw.payout_ref or f'PW{pw.id}X{secrets.token_hex(3).upper()}'
         creds = _platform_snippe_creds()
         target = dict(bank=pw.bank_name, account=pw.bank_account) if pw.method == 'bank' else dict(phone=pw.phone)
         try:
@@ -10258,6 +10259,49 @@ def _by_reference(model, column, refs):
     return found
 
 
+SNIPPE_NETWORKS = {'mpesa': 'M-Pesa', 'airtel': 'Airtel Money', 'mixx_by_yas': 'Mixx by Yas', 'halopesa': 'HaloPesa'}
+
+
+def _cancelled_rows(found, pays):
+    """Payments Snippe shows as cancelled, with the business and site each belongs to, newest first. `retried`: the
+    same phone paid successfully within 2 hours after, so that customer most likely lost nothing."""
+    phone_of = lambda item: (item.get('customer') or {}).get('phone')
+    paid_at = {}
+    for x in pays:
+        if x.get('status') == 'completed' and _snippe_time(x.get('created_at')):
+            paid_at.setdefault(phone_of(x), []).append(_snippe_time(x.get('created_at')))
+    sites, rows = {}, []
+    for c in found:
+        item, at = c['item'], c['at']
+        site_id = getattr(item, 'site_id', None)
+        if site_id and site_id not in sites:
+            sites[site_id] = db.session.get(Site, site_id)
+        site = sites.get(site_id)
+        rows.append(dict(
+            ref=c['ref'], at=at, amount=c['amount'], phone=c['phone'],
+            kind='Guest payment' if isinstance(item, Payment) else 'Subscription' if isinstance(item, SubscriptionPayment) else 'Deposit',
+            business=item.tenant.name if item.tenant else '-', tenant_id=item.tenant_id, site=site.name if site else None,
+            network=SNIPPE_NETWORKS.get((c['x'].get('channel') or {}).get('provider'), (c['x'].get('channel') or {}).get('provider') or '-'),
+            safenet=item.status,
+            retried=bool(at) and any(at <= t <= at + timedelta(hours=2) for t in paid_at.get(phone_of(c['x']), ()))))
+    rows.sort(key=lambda r: r['at'] or datetime.min, reverse=True)
+    return rows
+
+
+def _cancelled_summary(rows):
+    """Cancelled payments per business and site: all of them, and those the customer didn't pay again (money that
+    may be held at Snippe)."""
+    zero, groups = Decimal(0), {}
+    for r in rows:
+        g = groups.setdefault((r['business'], r['site'] or ''), dict(business=r['business'], site=r['site'], n=0, total=zero, open_n=0, open=zero))
+        g['n'] += 1
+        g['total'] += r['amount']
+        if not r['retried']:
+            g['open_n'] += 1
+            g['open'] += r['amount']
+    return sorted(groups.values(), key=lambda g: (-g['open'], g['business'], g['site'] or ''))
+
+
 def _reconcile_snippe(days):
     """SafeNet's transactions at Snippe against SafeNet's own records, for the last `days` (None: all time)."""
     creds = _platform_snippe_creds()
@@ -10276,7 +10320,7 @@ def _reconcile_snippe(days):
     pws = _by_reference(PlatformWithdrawal, PlatformWithdrawal.payout_ref, {ref_of(x) for x in outs})
     zero = Decimal(0)
     snp = dict(guest_n=0, guest=zero, sub_n=0, sub=zero, dep_n=0, dep=zero, fees=zero, net=zero, out_n=0, out=zero, out_fees=zero, out_total=zero, own_n=0, own_total=zero)
-    problems = []
+    problems, cancelled = [], []
     problem = lambda what, ref, at_snippe, at_safenet, fix=None: problems.append(
         dict(what=what, ref=ref, snippe=at_snippe, safenet=at_safenet, fix=fix))
     for x in pays:
@@ -10289,6 +10333,9 @@ def _reconcile_snippe(days):
                 problem("Paid at Snippe with a SafeNet reference SafeNet doesn't have", ref, f'completed {gross:,.0f}', 'not found')
             continue
         expected = ours.charged if p else ours.pushed
+        if status == 'cancelled':                         # the network may still have taken the money: Snippe settles it later
+            cancelled.append(dict(item=ours, ref=ref, x=x, amount=gross, at=_snippe_time(x.get('created_at')),
+                                  phone=(x.get('customer') or {}).get('phone') or getattr(ours, 'phone', None)))
         if status == 'completed':
             fees = _snippe_money(x, 'settlement', 'fees')
             net = _snippe_money(x, 'settlement', 'net') or gross - fees
@@ -10304,6 +10351,7 @@ def _reconcile_snippe(days):
                 problem('Different amount', ref, f'completed {gross:,.0f}', f'paid {expected:,.0f}')
         elif ours.status == 'paid':
             problem('Paid in SafeNet, not at Snippe', ref, f'{status} {gross:,.0f}', f'paid {expected:,.0f}')
+    cancelled = _cancelled_rows(cancelled, pays)
     for x in outs:
         ref, status = ref_of(x), x.get('status') or '?'
         w = wds.get(ref)
@@ -10378,7 +10426,7 @@ def _reconcile_snippe(days):
         account_balance = _snippe_money(account, 'balance')
     except snippe.SnippeError:
         account_balance = None
-    return dict(snippe=snp, ours=ours, problems=problems, complete=pays_complete and outs_complete,
+    return dict(snippe=snp, ours=ours, problems=problems, cancelled=cancelled, cancelled_by=_cancelled_summary(cancelled), complete=pays_complete and outs_complete,
                 in_snippe=snp['net'] - snp['out_total'] - snp['own_total'], account_balance=account_balance,
                 owed=sum((tenant_balance(t.id)[0] for t in Tenant.query.all()), zero) if not days else None,
                 at=datetime.utcnow())
@@ -10443,7 +10491,7 @@ def platform_reconcile_fix():
 @superadmin_required
 def send_payout(wid):
     """Pay a withdrawal from SafeNet's Snippe or ClickPesa balance: check first (receiver, fee, balance), then send."""
-    w = Withdrawal.query.filter_by(id=wid).with_for_update().first_or_404()
+    w = Withdrawal.query.filter_by(id=wid).with_for_update().populate_existing().first_or_404()
     back = redirect(url_for('platform_payouts'))
     if w.status != 'requested':
         db.session.rollback()
@@ -10610,7 +10658,7 @@ def _send_payout_now(w, via, bank=None, provider=None):
 @superadmin_required
 def check_payout(wid):
     _check_csrf()
-    w = Withdrawal.query.filter_by(id=wid).with_for_update().first_or_404()
+    w = Withdrawal.query.filter_by(id=wid).with_for_update().populate_existing().first_or_404()
     _refresh_withdrawal(w)
     db.session.commit()
     flash({'paid': 'The payout went through.', 'requested': f'The payout did not go through ({w.payout_error}).'}
@@ -10624,7 +10672,7 @@ def check_payout(wid):
 @superadmin_required
 def process_payout(wid):
     _check_csrf()
-    w = Withdrawal.query.filter_by(id=wid).with_for_update().first_or_404()
+    w = Withdrawal.query.filter_by(id=wid).with_for_update().populate_existing().first_or_404()
     if w.status != 'requested':
         flash('This withdrawal was already processed.', 'warning')
         return redirect(url_for('platform_payouts'))
@@ -10870,7 +10918,7 @@ def _fulfil_subscription(sp):
 
 
 def _refresh_subscription(reference, force=False):
-    sp = SubscriptionPayment.query.filter_by(reference=reference).with_for_update().first()
+    sp = SubscriptionPayment.query.filter_by(reference=reference).with_for_update().populate_existing().first()
     if not sp:
         db.session.rollback()
         return None
@@ -10942,7 +10990,7 @@ def billing_pay():
         flash(tr('Choose a plan and a period.'), 'danger')
         return redirect(url_for('billing'))
     account = _platform_account()
-    tenant = Tenant.query.filter_by(id=tenant.id).with_for_update().one()      # one payment at a time spends the balance
+    tenant = Tenant.query.filter_by(id=tenant.id).with_for_update().populate_existing().one()      # one payment at a time spends the balance
     sms_count, sms_amount, sms_ids = _unbilled_sms(tenant.id)
     total = plan.amount_for(months) + sms_amount
     # the business's SafeNet Pay balance first, then a PIN prompt for what's left (never less than the provider takes)
@@ -11017,7 +11065,7 @@ DEPOSIT_MIN, DEPOSIT_MAX = 1000, 1_000_000
 
 def _refresh_deposit(reference, force=False):
     """Check a pending deposit with its provider; credited once (the row is locked)."""
-    d = WalletDeposit.query.filter_by(reference=reference).with_for_update().first()
+    d = WalletDeposit.query.filter_by(reference=reference).with_for_update().populate_existing().first()
     if not d:
         db.session.rollback()
         return None
@@ -11565,10 +11613,10 @@ def snippe_webhook():
         elif deposit:
             _refresh_deposit(deposit.reference, force=True)
         elif own:
-            _refresh_platform_withdrawal(PlatformWithdrawal.query.filter_by(id=own.id).with_for_update().first())
+            _refresh_platform_withdrawal(PlatformWithdrawal.query.filter_by(id=own.id).with_for_update().populate_existing().first())
             db.session.commit()
         else:
-            w = Withdrawal.query.filter_by(id=payout.id).with_for_update().first()
+            w = Withdrawal.query.filter_by(id=payout.id).with_for_update().populate_existing().first()
             _refresh_withdrawal(w)
             db.session.commit()
     except Exception:
