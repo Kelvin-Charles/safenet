@@ -11,7 +11,9 @@ import '../../core/strings.dart';
 import '../../ui/theme.dart';
 import '../../ui/widgets.dart';
 import 'shell.dart';
+import 'voucher_print.dart';
 import '../../ui/kit.dart';
+import '../../ui/phone_bits.dart';
 
 class VouchersScreen extends StatefulWidget {
   const VouchersScreen({super.key});
@@ -84,7 +86,14 @@ class _VouchersScreenState extends State<VouchersScreen> {
     final s = context.watch<Session>();
     final filters = [('', S.t('All')), ('unused', S.t('Unused')), ('active', S.t('Active')), ('expired', S.t('Expired')), ('disabled', S.t('Disabled'))];
     return Scaffold(
-      appBar: SnAppBar(title: Text(S.t('Vouchers')), actions: const [SiteButton()]),
+      appBar: SnAppBar(title: Text(S.t('Vouchers')), actions: [
+        if (s.can('change')) SnIconButton(
+          icon: const Icon(Icons.print_rounded),
+          tooltip: S.t('Print unused vouchers'),
+          onPressed: () => showSnSheet(context: context, isScrollControlled: true, builder: (_) => const PrintVouchersSheet()),
+        ),
+        const SiteButton(),
+      ]),
       floatingActionButton: s.can('change')
           ? SnFab(onPressed: make, icon: const Icon(Icons.add_rounded), label: Text(S.t('Make vouchers')))
           : null,
@@ -164,7 +173,7 @@ class _VouchersScreenState extends State<VouchersScreen> {
             if (v['free'] == true) _row(c, S.t('Price'), S.t('Free')),
             _row(c, S.t('Devices'), '${v['devices']}'),
             if (v['plan'] != null) _row(c, 'Plan', '${v['plan']}'),
-            if (v['phone'] != null) _row(c, S.t('Bought by'), localPhone(v['phone'] as String)),
+            if (v['phone'] != null) PhoneActions(v['phone'] as String, label: S.t('Bought by')),
             if (v['started'] != null) _row(c, S.t('Started'), when(v['started'] as String?)),
             if (v['expires'] != null) _row(c, S.t('Ends'), when(v['expires'] as String?)),
             if ((v['sites'] as List).isNotEmpty) _row(c, S.t('Works at'), (v['sites'] as List).join(', ')),
@@ -198,6 +207,10 @@ class _VouchersScreenState extends State<VouchersScreen> {
                 ),
               ),
             ]),
+            if (v['code'] != null && v['state'] == 'unused' && v['phone'] == null && s.can('change')) ...[
+              const SizedBox(height: 8),
+              VoucherPdfButtons(query: {'ids': '${v['id']}'}),
+            ],
             if (s.can('change')) ...[
               const SizedBox(height: 8),
               Row(children: [
@@ -273,7 +286,12 @@ void _showMade(BuildContext context, List made) {
                   textAlign: TextAlign.center, style: const TextStyle(color: kWarn)),
             ),
           const SizedBox(height: 16),
+          if (made.any((v) => v['code'] != null)) ...[
+            VoucherPdfButtons(query: {'batch': made.first['batch']}),
+            const SizedBox(height: 8),
+          ],
           if (made.any((v) => v['code'] != null)) SnButton.icon(
+            variant: SnVariant.secondary,
             onPressed: () => SharePlus.instance.share(ShareParams(text: _shareText(made))),
             icon: const Icon(Icons.share_rounded),
             label: Text(S.t('Share codes')),

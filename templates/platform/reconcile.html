@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_copy.html" import copy with context %}
 
 {% block title %}Reconcile - {{ app_name }}{% endblock %}
 {% block page_title %}Platform: Reconcile with Snippe{% endblock %}
@@ -105,7 +106,7 @@
                 <tbody>
                     {% for r in cx %}
                     <tr class="{{ 'text-muted' if r.retried }}"><td class="text-nowrap">{{ r.at|local('%d %b %H:%M') if r.at else '-' }}</td><td><code>{{ r.ref }}</code></td>
-                        <td>{{ r.business }}</td><td>{{ r.site or '-' }}</td><td>{{ r.kind }}</td><td class="text-nowrap">{{ r.phone or '-' }}</td><td>{{ r.network }}</td>
+                        <td>{{ r.business }}</td><td>{{ r.site or '-' }}</td><td>{{ r.kind }}</td><td class="text-nowrap">{{ r.phone or '-' }}{{ copy((r.phone or '')|replace('+', '')) }}</td><td>{{ r.network }}</td>
                         <td class="text-end">{{ tzs(r.amount) }}</td>
                         <td>{{ r.safenet }}{% if r.retried %} <span class="badge bg-secondary">paid again</span>{% else %} <span class="badge bg-warning text-dark">not paid again</span>{% endif %}</td>
                         <td>{% if r.safenet in ('pending', 'failed') %}<form method="POST" action="{{ url_for('platform_reconcile_fix') }}">

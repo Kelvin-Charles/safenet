@@ -412,6 +412,24 @@ def vouchers():
                    total=page.total, stats=stats, currency=A.current_tenant().currency or 'TZS')
 
 
+@bp.route('/api/m/vouchers/print')
+def vouchers_to_print():
+    """The unused codes that can be printed, by batch (the cards themselves: /api/m/vouchers/print.pdf)."""
+    _need_login()
+    _no_viewer()                  # like the web: a partner looks, but doesn't print codes
+    batches = A._print_batches()
+    return jsonify(total=sum(n for _, n in batches), batches=[{'name': b, 'count': n} for b, n in batches], most=A.PRINT_MOST)
+
+
+@bp.route('/api/m/vouchers/print.pdf')
+def vouchers_print_pdf():
+    _need_login()
+    _no_viewer()
+    if not A._vouchers_to_print()[0]:
+        return _err(tr('There are no unused vouchers to print.'), 404)
+    return A._voucher_pdf_response()
+
+
 @bp.route('/api/m/vouchers/options')
 def voucher_options():
     _need_login()
@@ -557,6 +575,24 @@ def edit_customer(cid):
 
 
 # ---------------------------------------------------------------- business: money
+def _payment_json(p):
+    return {'id': p.id, 'reference': p.reference, 'phone': p.phone, 'gift_phone': p.gift_phone, 'package': p.package_name,
+            'amount': _money(p.amount), 'charged': _money(p.charged), 'status': p.status, 'message': p.message,
+            'reason': A._payment_reason(p) or None, 'channel': p.channel, 'created': _iso(p.created_at), 'paid': _iso(p.paid_at),
+            'code': p.voucher.code if p.voucher and p.voucher.code_final else None, 'site': _site_name(p.site_id), 'name': p.payer_name}
+
+
+@bp.route('/api/m/payments/<int:pid>/check', methods=['POST'])
+def check_payment(pid):
+    """Ask the payment service again about a waiting payment."""
+    _need_login()
+    _no_viewer()
+    p = A.owned_or_404(Payment, pid)
+    if p.status == 'pending':
+        p = A._refresh_payment(p.reference, force=True)
+    return jsonify(_payment_json(p))
+
+
 @bp.route('/api/m/payments')
 def payments():
     _need_login()
@@ -567,12 +603,14 @@ def payments():
     search = (a.get('search') or '').strip()[:32]
     if search:
         q = q.filter(or_(Payment.phone.like(f'%{search}%'), Payment.reference.like(f'%{search}%')))
-    page = q.order_by(Payment.created_at.desc()).paginate(page=a.get('page', 1, type=int), per_page=PER_PAGE, error_out=False)
-    items = [{'id': p.id, 'reference': p.reference, 'phone': p.phone, 'gift_phone': p.gift_phone, 'package': p.package_name,
-              'amount': _money(p.amount), 'status': p.status, 'message': p.message, 'created': _iso(p.created_at),
-              'paid': _iso(p.paid_at), 'code': p.voucher.code if p.voucher else None,
-              'site': _site_name(p.site_id), 'name': getattr(p, 'payer_name', None)} for p in page.items]
-    return jsonify(items=items, page=page.page, pages=page.pages, total=page.total, currency=A.current_tenant().currency or 'TZS')
+    pf = A._day_period()
+    q = q.filter(*A._within(pf, A._paid_or_made()))
+    page = q.order_by(Payment.created_at.desc()).paginate(page=a.get('page', 1, type=int), error_out=False,
+                                                          per_page=min(max(a.get('per', PER_PAGE, type=int), 1), 300), max_per_page=300)
+    totals = {k: {'count': n, 'amount': _money(v)} for k, (n, v) in A._payment_totals(q).items()}
+    items = [_payment_json(p) for p in page.items]
+    return jsonify(items=items, page=page.page, pages=page.pages, total=page.total, currency=A.current_tenant().currency or 'TZS',
+                   totals=totals, period=pf['title'])
 
 
 @bp.route('/api/m/earnings')
@@ -581,6 +619,7 @@ def earnings():
     if not (current_user.has_role('admin') or (current_user.is_viewer and not current_user.site_id)):
         abort(403)
     tenant = A.current_tenant()
+    pf = A._day_period()
     balance, earned, withdrawn = A.tenant_balance(tenant.id)
     paid = A.scoped(Payment).filter(Payment.status == 'paid')
     total = lambda col, q=paid: _money(q.with_entities(func.coalesce(func.sum(col), 0)).scalar())
@@ -588,13 +627,16 @@ def earnings():
     withdrawals = [{'id': w.id, 'amount': _money(w.amount), 'status': w.status, 'method': getattr(w, 'method', None),
                     'fee': _money(w.fee_charged) if w.fee_charged else None, 'received': _money(w.sent_amount),
                     'phone': getattr(w, 'phone', None), 'created': _iso(w.created_at)}
-                   for w in A.scoped(Withdrawal).order_by(Withdrawal.created_at.desc()).limit(30)]
+                   for w in A.scoped(Withdrawal).filter(*A._within(pf, Withdrawal.created_at))
+                   .order_by(Withdrawal.created_at.desc()).limit(300 if pf['on'] else 30)]
+    within = {k: (v if isinstance(v, int) else _money(v)) for k, v in A._earnings_in(tenant.id, pf).items()}
     return jsonify(currency=tenant.currency or 'TZS', platform=tenant.payment_mode == 'platform',
                    balance=_money(balance), withdrawable=_money(A.withdrawable(tenant.id)),
                    deposits_left=_money(A.unspent_deposits(tenant.id)), earned=_money(earned), withdrawn=_money(withdrawn),
                    gross=total(Payment.amount), fees=total(Payment.fee_amount, paid.filter(Payment.provider_account == 'platform')),
                    sms={'count': sms_count, 'amount': _money(sms_amount)}, min_withdrawal=A._min_withdrawal(),
-                   fee_percent=float(A._fee_percent(tenant)), withdrawals=withdrawals)
+                   fee_percent=float(A._fee_percent(tenant)), withdrawals=withdrawals,
+                   within=within, period=pf['title'])
 
 
 @bp.route('/api/m/packages')

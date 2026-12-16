@@ -418,6 +418,21 @@
     <!-- Flatpickr JS -->
     <script src="https://cdn.jsdelivr.net/npm/flatpickr"></script>
     
+    <script>
+    // copy buttons: <button data-copy="text">
+    document.addEventListener('click', function (e) {
+        var b = e.target.closest && e.target.closest('[data-copy]');
+        if (!b) return;
+        e.preventDefault();
+        var text = b.dataset.copy, icon = b.querySelector('i');
+        function done() { if (icon) { icon.className = 'bi bi-check2 text-success'; setTimeout(function () { icon.className = 'bi bi-copy'; }, 1500); } }
+        function old() {
+            var t = document.createElement('textarea'); t.value = text; t.style.position = 'fixed'; t.style.opacity = 0;
+            document.body.appendChild(t); t.select(); if (document.execCommand('copy')) done(); t.remove();
+        }
+        if (navigator.clipboard && window.isSecureContext) navigator.clipboard.writeText(text).then(done, old); else old();
+    });
+    </script>
     {% block extra_js %}{% endblock %}
 </body>
 </html>

@@ -1641,7 +1641,8 @@ def voucher_detail(voucher_id):
     attempts = RadPostAuth.query.filter(RadPostAuth.username == v.code).order_by(desc(RadPostAuth.authdate)).limit(15).all()
     phones = {n for p in payments for n in (_normalize_tz_phone(p.phone or ''), _normalize_tz_phone(p.gift_phone or '')) if n}
     contacts = {c.phone: c for c in SmsContact.query.filter(SmsContact.tenant_id == tenant_id(), SmsContact.phone.in_(list(phones) or ['-']))}
-    return render_template('vouchers/detail.html', v=v, payments=payments, sessions=sessions, attempts=attempts, contacts=contacts,
+    can_print = _printable_vouchers().filter(Voucher.id == v.id).count() > 0
+    return render_template('vouchers/detail.html', v=v, can_print=can_print, payments=payments, sessions=sessions, attempts=attempts, contacts=contacts,
                            currency=current_tenant().currency, offset=_local_offset(), now=datetime.utcnow())
 
 
@@ -1790,21 +1791,85 @@ def edit_vouchers():
                            ruijie=any(v.ruijie_state for v in items))
 
 
+PRINT_MOST = 2000                # voucher cards in one go (84 pages)
+
+
+def _printable_vouchers(base=None):
+    """Unused codes that can be printed to sell or give out: not the ones a customer already has (bought online, or
+    made up to them after an outage, or a free trial started on their phone)."""
+    base = scoped(Voucher) if base is None else base
+    taken = db.session.query(Payment.voucher_id).filter(Payment.tenant_id == tenant_id(), Payment.voucher_id.isnot(None))
+    gifts = db.session.query(OutageCredit.gift_voucher_id).filter(OutageCredit.gift_voucher_id.isnot(None))
+    return base.filter(Voucher.status == 'unused', or_(Voucher.batch.is_(None), Voucher.batch.notin_(('online-payments', GUEST_TRIAL_BATCH))),
+                       Voucher.id.notin_(taken), Voucher.id.notin_(gifts))
+
+
+def _code_is_final():
+    """Not waiting for Ruijie Cloud, which may still change the code ('catchup' codes never change)."""
+    return or_(Voucher.ruijie_state.is_(None), Voucher.ruijie_state.notin_(('pending', 'sending')))
+
+
+def _vouchers_to_print():
+    """What ?ids=1,2 or ?batch= or ?search= asks to print (nothing: every unused code of the selected site).
+    Returns (vouchers, how many are still being made on Ruijie Cloud, how many were left out over PRINT_MOST)."""
+    batch, search = request.args.get('batch', ''), request.args.get('search', '').strip()
+    ids = [int(x) for x in request.args.get('ids', '').split(',') if x.strip().isdigit()][:PRINT_MOST]
+    # a chosen batch or code prints whatever site is selected, unless the account may only see one site
+    anywhere = (ids or batch) and not current_user.site_id
+    q = _printable_vouchers(scoped(Voucher) if anywhere else _voucher_query())
+    if ids:
+        q = q.filter(Voucher.id.in_(ids))
+    if batch:
+        q = q.filter(Voucher.batch == batch)
+    if search:
+        q = q.filter(Voucher.code.like(f'%{search}%'))
+    waiting = q.filter(Voucher.ruijie_state.in_(('pending', 'sending'))).count()
+    if waiting:
+        _ruijie_push_soon()
+    ready = q.filter(_code_is_final())
+    items = ready.order_by(Voucher.id).limit(PRINT_MOST).all()
+    return items, waiting, max(ready.count() - len(items), 0) if len(items) == PRINT_MOST else 0
+
+
+def _print_batches():
+    """[(batch, how many unused codes can be printed)], the newest batch first, for the selected site."""
+    rows = _printable_vouchers(_voucher_query()).filter(_code_is_final()).with_entities(Voucher.batch, func.count(Voucher.id)) \
+        .group_by(Voucher.batch).order_by(func.max(Voucher.created_at).desc()).all()
+    return [(b, int(n)) for b, n in rows if b]
+
+
 @app.route('/vouchers/print')
 @login_required
 def print_vouchers():
-    batch = request.args.get('batch', '', type=str)
-    if not batch:
-        flash(tr('Choose a batch to print.'), 'warning')
+    """Cards of unused codes, any time after they were made: all of them, one batch, or the ones ticked in the list."""
+    items, waiting, more = _vouchers_to_print()
+    if waiting:
+        flash(tr('{n} codes are still being made on Ruijie Cloud and are not shown. Refresh in a minute.', n=waiting), 'warning')
+    if more:
+        flash(tr('Only the first {n} are shown. Print one batch at a time for the rest.', n=f'{PRINT_MOST:,}'), 'warning')
+    chosen = {k: v for k, v in (('batch', request.args.get('batch')), ('ids', request.args.get('ids')), ('search', request.args.get('search'))) if v}
+    return render_template('vouchers/print.html', vouchers=items, batch=request.args.get('batch', ''), chosen=chosen,
+                           batches=_print_batches(), hotspot=_hotspot_settings(current_tenant()))
+
+
+def _voucher_pdf_response():
+    """The same cards as a PDF (web page and mobile app)."""
+    import voucher_pdf
+    items = _vouchers_to_print()[0]
+    batch = request.args.get('batch', '')
+    name = re.sub(r'[^\w-]+', '-', f"vouchers {batch or (datetime.utcnow() + _local_offset()).strftime('%Y-%m-%d')}", flags=re.A).strip('-').lower()
+    disposition = 'inline' if request.args.get('view') else 'attachment'
+    return Response(voucher_pdf.build(items, _hotspot_settings(current_tenant()), tr, title=batch), mimetype='application/pdf',
+                    headers={'Content-Disposition': f'{disposition}; filename={name}.pdf'})
+
+
+@app.route('/vouchers/print.pdf')
+@login_required
+def print_vouchers_pdf():
+    if not _vouchers_to_print()[0]:
+        flash(tr('There are no unused vouchers to print.'), 'warning')
         return redirect(url_for('vouchers'))
-    items = scoped(Voucher).filter_by(batch=batch, status='unused').order_by(Voucher.id).all()
-    waiting = [v for v in items if v.ruijie_state in ('pending', 'sending')]      # 'catchup' codes never change
-    if waiting:            # their code may still change on Ruijie Cloud
-        _ruijie_push_soon()
-        items = [v for v in items if v not in waiting]
-        flash(tr('{n} codes are still being made on Ruijie Cloud and are not shown. Refresh in a minute.', n=len(waiting)), 'warning')
-    return render_template('vouchers/print.html', vouchers=items, batch=batch,
-                           hotspot=_hotspot_settings(current_tenant()))
+    return _voucher_pdf_response()
 
 
 @app.route('/vouchers/<int:voucher_id>/toggle', methods=['POST'])
@@ -1854,6 +1919,11 @@ def bulk_vouchers():
             return redirect(url_for('edit_vouchers', scope='all', batch=batch or None, state=state or None, search=search or None))
         ids = ','.join(x for x in request.form.getlist('ids') if x.isdigit())
         return redirect(url_for('edit_vouchers', ids=ids) if ids else back)
+    if action == 'print':                     # the unused ones among them
+        if request.form.get('scope') == 'all':
+            return redirect(url_for('print_vouchers', batch=batch or None, search=search or None))
+        ids = ','.join(x for x in request.form.getlist('ids') if x.isdigit())
+        return redirect(url_for('print_vouchers', ids=ids) if ids else back)
     if action not in ('disable', 'enable', 'delete'):
         flash(tr('Choose what to do with the vouchers.'), 'warning')
         return back
@@ -6827,7 +6897,7 @@ def _payment_problem(payment, problem, note=None):
         if not payment.tenant_id:
             return
         reason = (note or payment.message or '').strip().rstrip('.')
-        if problem == 'failed' and any(w in reason.lower() for w in PAYMENT_RETRIED):
+        if problem == 'failed' and payment.provider_status != 'FAILED' and any(w in reason.lower() for w in PAYMENT_RETRIED):
             return
         ref = payment.reference
         if Notification.query.filter(Notification.tenant_id == payment.tenant_id, Notification.kind == 'failed',
@@ -6836,10 +6906,12 @@ def _payment_problem(payment, problem, note=None):
             return
         money = f'{payment.currency} {payment.amount:,.0f}'
         who = ', '.join(x for x in (_payment_detail(payment), _masked(payment.phone)) if x)
-        why = f' {reason[:120]}.' if reason else ''
+        plain = reason if note or problem != 'failed' else _payment_reason_en(payment).rstrip('.')
+        why = f' {plain[:200]}.' if plain else ''
+        why_sw = f" {(i18n.SW.get(plain + '.') or plain)[:200].rstrip('.')}." if plain else ''
         texts = {
             'failed': {'en': (f'Payment failed: {money}', f'{who}.{why} Ref {ref}'),
-                       'sw': (f'Malipo hayakukamilika: {money}', f'{who}.{why} Kumb. {ref}')},
+                       'sw': (f'Malipo hayakukamilika: {money}', f'{who}.{why_sw} Kumb. {ref}')},
             'review': {'en': (f'Payment to check: {money}', f'{who} paid less than the price ({reason}). No code was given. Ref {ref}'),
                        'sw': (f'Malipo ya kuangalia: {money}', f'{who} amelipa pungufu ya bei ({reason}). Hakuna namba iliyotolewa. Kumb. {ref}')},
             'no_code': {'en': (f'Paid, but no code: {money}', f'{who}. Ruijie Cloud could not make the code ({reason}). '
@@ -7152,22 +7224,53 @@ def _payment_sms(payment, voucher):
 PAYMENT_UNKNOWN_MINUTES = 30     # a provider that still doesn't know a payment by then never got it
 
 
+PAYMENT_WATCH_DAYS = 21          # Snippe can complete a payment days after showing it as cancelled
+PAYMENT_CHECKS_A_ROUND = 5       # for each of the 4 workers: Snippe allows 60 requests a minute, and new payments need most of them
+# (age of the payment in minutes, seconds between checks): Snippe's webhook tells us at once anyway
+PAYMENT_CHECK_EVERY = ((10, 50), (60, 5 * 60), (24 * 60, 30 * 60), (None, 4 * 3600))
+
+
+def _check_gap(age):
+    """How long to wait before asking the provider about a payment of this age (a timedelta) again."""
+    return timedelta(seconds=next(gap for most, gap in PAYMENT_CHECK_EVERY if most is None or age < timedelta(minutes=most)))
+
+
+def _due_references(model, now):
+    """Unfinished payments or deposits whose next check is due, the newest first. Each is claimed as it is given, so
+    only one of the web server's workers asks about it."""
+    rows = db.session.query(model.id, model.reference, model.created_at, model.checked_at).filter(
+        model.status == 'pending', model.created_at >= now - timedelta(days=PAYMENT_WATCH_DAYS)).order_by(model.id.desc()).all()
+    given = 0
+    for id_, ref, created, checked in rows:
+        if checked is not None and checked > now - _check_gap(now - created):
+            continue
+        mine = model.query.filter(model.id == id_, model.status == 'pending',
+                                  model.checked_at.is_(None) if checked is None else model.checked_at == checked) \
+            .update({'checked_at': now}, synchronize_session=False)
+        db.session.commit()
+        if mine:
+            yield ref
+            given += 1
+            if given >= PAYMENT_CHECKS_A_ROUND:
+                return
+
+
 def _payments_sync_due():
-    """Keep SafeNet in step with Snippe/ClickPesa: settle every unfinished payment of the last two days (a guest who
-    closed the page, a webhook that never came), and look again at ones marked failed only because the provider
-    didn't answer in time (it may have taken the money)."""
+    """Keep SafeNet in step with Snippe/ClickPesa: settle every unfinished payment (a guest who closed the page, a
+    webhook that never came, one Snippe cancelled and completed later), and look again at ones marked failed only
+    because the provider didn't answer or hadn't decided (it may have taken the money)."""
     now = datetime.utcnow()
-    since = now - timedelta(days=2)
-    lost = Payment.query.filter(Payment.status == 'failed', Payment.created_at >= since,
-                                or_(Payment.message.like('%unreachable%'), Payment.message.like('%timed out%'))).all()
+    lost = Payment.query.filter(Payment.status == 'failed', or_(
+        and_(Payment.created_at >= now - timedelta(days=2), or_(Payment.provider_status.is_(None), Payment.provider_status != 'FAILED'),
+             or_(Payment.message.like('%unreachable%'), Payment.message.like('%timed out%'))),
+        # given up on while Snippe had it as cancelled, undecided or waiting
+        and_(Payment.created_at >= now - timedelta(days=PAYMENT_WATCH_DAYS), Payment.provider_id.isnot(None),
+             Payment.provider_status.in_(('CANCELLED', 'AMBIGUOUS', 'PENDING')), Payment.message.like('%did not reach the mobile-money%')))).all()
     for p in lost:
         p.status, p.message, p.checked_at = 'pending', 'Checking again with the payment provider', None
-        log.info('payment %s: checking again with %s (was failed: no answer in time)', p.reference, p.provider)
+        log.info('payment %s: checking again with %s (was failed without a final answer)', p.reference, p.provider)
     db.session.commit()
-    refs = [r for (r,) in db.session.query(Payment.reference).filter(
-        Payment.status == 'pending', Payment.created_at >= since,
-        or_(Payment.checked_at.is_(None), Payment.checked_at <= now - timedelta(seconds=50))).order_by(Payment.id).limit(100)]
-    for ref in refs:
+    for ref in _due_references(Payment, now):
         try:
             p = _refresh_payment(ref, force=True)
             if p is not None and p.status != 'pending':
@@ -7175,9 +7278,7 @@ def _payments_sync_due():
         except Exception:
             db.session.rollback()
             log.exception('payment sync %s failed', ref)
-    for (ref,) in db.session.query(WalletDeposit.reference).filter(
-            WalletDeposit.status == 'pending', WalletDeposit.created_at >= since,
-            or_(WalletDeposit.checked_at.is_(None), WalletDeposit.checked_at <= now - timedelta(seconds=50))).limit(50).all():
+    for ref in _due_references(WalletDeposit, now):
         try:
             _refresh_deposit(ref, force=True)
         except Exception:
@@ -7203,18 +7304,22 @@ def _refresh_payment(reference, force=False):
         db.session.rollback()
         return None
     now = datetime.utcnow()
-    due = force or not payment.checked_at or (now - payment.checked_at).total_seconds() >= 3
+    # the guest's page asks every few seconds; Snippe also tells us by itself (webhook) and limits how often we may ask
+    due = force or not payment.checked_at or (now - payment.checked_at).total_seconds() >= (8 if payment.provider == 'snippe' else 3)
     if payment.status == 'pending' and due:
         payment.checked_at = now
         try:
             result = paylib.check(_payment_account(payment), reference, payment.provider_id)
         except paylib.PaymentError as e:
             log.warning('%s query %s failed: %s', payment.provider, reference, e)
-            result = {'state': None}
+            result = {'state': None, 'no_answer': True}
         if result.get('provider_id') and not payment.provider_id:
             payment.provider_id = str(result['provider_id'])[:64]        # found by our reference after a lost answer
-        if result['state'] is None and (now - payment.created_at).total_seconds() > PAYMENT_UNKNOWN_MINUTES * 60:
+        # no answer (Snippe busy or down) says nothing about the payment: one it has given an id stays open
+        unsure = result.get('no_answer') and (payment.provider_id or now - payment.created_at < timedelta(days=1))
+        if result['state'] is None and not unsure and (now - payment.created_at).total_seconds() > PAYMENT_UNKNOWN_MINUTES * 60:
             payment.status = 'failed'                  # the provider never heard of it: the request didn't get through
+            payment.provider_status = 'UNKNOWN'        # a final answer, so the sync doesn't open it again
             payment.message = 'The payment request did not reach the mobile-money network.'
             _payment_problem(payment, 'failed')
         if result['state']:
@@ -7238,6 +7343,41 @@ def _refresh_payment(reference, force=False):
     return payment
 
 
+def _payment_reason_en(p):
+    """Why a payment isn't paid, in plain words for the business ('' when paid)."""
+    if p.status == 'paid':
+        return ''
+    message, state = (p.message or '').strip(), (p.provider_status or '').upper()
+    low = message.lower()
+    if p.status == 'pending' or (p.status == 'failed' and p.provider_id and 'did not reach the mobile-money' in low):
+        if state == 'CANCELLED':
+            return ('The request expired before the mobile network confirmed it. If the money was taken from the customer, '
+                      'it is settled here when Snippe completes it.')
+        if state == 'AMBIGUOUS':
+            return 'The mobile network has not said yet whether the money was taken. SafeNet keeps checking.'
+    if p.status == 'pending':
+        return 'Waiting for the customer to enter the PIN.'
+    if low.startswith('429') or 'too many requests' in low:
+        return 'The payment service was too busy, so the PIN request was not sent. No money was taken: ask the customer to try again.'
+    if 'unsupported mobile carrier' in low:
+        return "This number's network is not supported for mobile-money payments."
+    if 'unreachable' in low or 'timed out' in low:
+        return 'The payment service did not answer. Ask the customer to try again.'
+    if not message or low.rstrip('.') in ('payment failed', 'snippe: failed', 'clickpesa: failed', 'failed'):
+        return 'The mobile network refused the payment and gave no reason. Ask the customer to try again.'
+    return re.sub(r'^\d{3}: ', '', message)
+
+
+def _payment_reason(p):
+    return tr(_payment_reason_en(p)) if p.status != 'paid' else ''
+
+
+def _payment_totals(query):
+    """{status: (how many, amount)} of the payments a query finds."""
+    rows = query.with_entities(Payment.status, func.count(Payment.id), func.coalesce(func.sum(Payment.amount), 0)).group_by(Payment.status)
+    return {status: (int(n), Decimal(str(amount))) for status, n, amount in rows}
+
+
 @app.route('/payments')
 @login_required
 def payments():
@@ -7255,8 +7395,11 @@ def payments():
             digits = digits[3:] if digits.startswith('255') and len(digits) > 9 else digits
             conds += [Payment.phone.like(f'%{digits}'), Payment.gift_phone.like(f'%{digits}')]
         query = query.filter(or_(*conds))
+    pf = _day_period()
+    query = query.filter(*_within(pf, _paid_or_made()))
     pagination = query.order_by(Payment.created_at.desc()).paginate(
         page=page, per_page=Config.ITEMS_PER_PAGE, error_out=False)
+    found = _payment_totals(query) if pf['on'] or status or search else None
 
     today = _local_midnight_utc()                  # today and this month in the viewer's local time
     local_today = today + _local_offset()
@@ -7272,7 +7415,7 @@ def payments():
         'paid_count': in_site(scoped(Payment).filter_by(status='paid')).count(),
         'pending': in_site(scoped(Payment).filter_by(status='pending')).count(),
     }
-    return render_template('payments/list.html', pagination=pagination, stats=stats, status=status,
+    return render_template('payments/list.html', pagination=pagination, stats=stats, status=status, pf=pf, found=found, reason=_payment_reason,
                            search=search, currency=current_tenant().currency,
                            clickpesa_ready=paylib.is_ready(_tenant_account(current_tenant())))
 
@@ -7739,6 +7882,75 @@ def _local_midnight_utc():
     offset = _local_offset()
     now_local = datetime.utcnow() + offset
     return now_local.replace(hour=0, minute=0, second=0, microsecond=0) - offset
+
+
+def _day_period():
+    """The period asked for (?period=, with from/to as YYYY-MM-DD for 'custom'), in the viewer's local days: first and last
+    day, the same as UTC [since, until), its title, and args to keep it in links. Nothing asked: all time."""
+    def day(text):
+        try:
+            d = datetime.strptime(text or '', '%Y-%m-%d').date()
+        except ValueError:
+            return None
+        return d if 2000 <= d.year <= 2100 else None
+    names = [('all', tr('All time')), ('today', tr('Today')), ('yesterday', tr('Yesterday')), ('7d', tr('Last 7 days')),
+             ('30d', tr('Last 30 days')), ('this_month', tr('This month')), ('last_month', tr('Last month')),
+             ('this_year', tr('This year')), ('custom', tr('Choose dates'))]
+    period = request.args.get('period', 'all')
+    offset = _local_offset()
+    today = (datetime.utcnow() + offset).date()
+    month = today.replace(day=1)
+    first = last = None
+    if period == 'custom':
+        first, last = day(request.args.get('from')), day(request.args.get('to'))
+        if first and last and first > last:
+            first, last = last, first
+    else:
+        first, last = {'today': (today, today), 'yesterday': (today - timedelta(days=1),) * 2, '7d': (today - timedelta(days=6), today),
+                       '30d': (today - timedelta(days=29), today), 'this_month': (month, today),
+                       'last_month': ((month - timedelta(days=1)).replace(day=1), month - timedelta(days=1)),
+                       'this_year': (today.replace(month=1, day=1), today)}.get(period, (None, None))
+    if not first and not last:
+        period = 'all'
+    utc = lambda d: datetime(d.year, d.month, d.day) - offset
+    show = lambda d: d.strftime('%d/%m/%Y')
+    title = dict(names)['all'] if period == 'all' else show(first or last) if first == last else \
+        f"{show(first) if first else '…'} – {show(last) if last else '…'}"
+    args = {} if period == 'all' else {'period': period}
+    if period == 'custom':
+        args.update({k: d.isoformat() for k, d in (('from', first), ('to', last)) if d})
+    return dict(period=period, first=first, last=last, since=utc(first) if first else None,
+                until=utc(last + timedelta(days=1)) if last else None, title=title, names=names, args=args, on=period != 'all')
+
+
+def _within(pf, col):
+    """Conditions keeping `col` (a UTC time) inside a _day_period."""
+    return ([col >= pf['since']] if pf and pf['since'] else []) + ([col < pf['until']] if pf and pf['until'] else [])
+
+
+def _paid_or_made():
+    """When a payment counts: when it was paid, else when it was started."""
+    return func.coalesce(Payment.paid_at, Payment.created_at)
+
+
+def _earnings_in(tid, pf):
+    """A business's money within a period (all its sites)."""
+    total = lambda col, *conds: Decimal(str(db.session.query(func.coalesce(func.sum(col), 0)).filter(*conds).scalar()))
+    paid = [Payment.tenant_id == tid, Payment.status == 'paid', *_within(pf, _paid_or_made())]
+    platform = paid + [Payment.provider_account == 'platform']
+    sms = [SmsCharge.tenant_id == tid, *_within(pf, SmsCharge.created_at)]
+    count = lambda *conds: db.session.query(func.count(Payment.id)).filter(*conds).scalar()
+    return {'gross': total(Payment.amount, *paid), 'count': count(*paid), 'fees': total(Payment.fee_amount, *platform),
+            'earned': total(Payment.net_amount, *platform),
+            'withdrawn': total(Withdrawal.amount, Withdrawal.tenant_id == tid, Withdrawal.status.in_(('requested', 'sending', 'paid')),
+                               *_within(pf, Withdrawal.created_at)),
+            'sms_count': int(total(SmsCharge.parts, *sms)), 'sms': total(SmsCharge.amount, *sms),
+            'plan': total(SubscriptionPayment.balance_amount, SubscriptionPayment.tenant_id == tid,
+                          SubscriptionPayment.status.in_(('pending', 'paid', 'review')), *_within(pf, SubscriptionPayment.created_at)),
+            'deposits': total(WalletDeposit.amount, WalletDeposit.tenant_id == tid, WalletDeposit.status == 'paid',
+                              *_within(pf, func.coalesce(WalletDeposit.paid_at, WalletDeposit.created_at))),
+            'cash': total(Voucher.price, Voucher.tenant_id == tid, Voucher.first_used_at.isnot(None),
+                          Voucher.batch != 'online-payments', *_within(pf, Voucher.first_used_at))}
 
 
 def _iso(dt):
@@ -9532,12 +9744,13 @@ def earnings():
         return redirect(url_for('dashboard'))
     tenant = current_tenant()
     tid = tenant.id
+    pf = _day_period()
+    within = _earnings_in(tid, pf)
     paid = scoped(Payment).filter(Payment.status == 'paid')
     total = lambda col, q=paid: Decimal(str(q.with_entities(func.coalesce(func.sum(col), 0)).scalar()))
     platform_paid = paid.filter(Payment.provider_account == 'platform')
     balance, earned, withdrawn = tenant_balance(tid)
     stats = {
-        'gross': total(Payment.amount),
         'own_gross': total(Payment.amount, paid.filter(Payment.provider_account == 'own')),
         'platform_gross': total(Payment.amount, platform_paid),
         'fees': total(Payment.fee_amount, platform_paid),
@@ -9546,19 +9759,20 @@ def earnings():
                                                                     .filter(SmsCharge.tenant_id == tid, SmsCharge.method == 'balance').scalar())),
         'sms_month': sms_totals(tid, _month_start()),
         'plan_balance': plan_from_balance(tid),
-        'cash': Decimal(str(scoped(Voucher).filter(Voucher.first_used_at.isnot(None), Voucher.batch != 'online-payments')
-                            .with_entities(func.coalesce(func.sum(Voucher.price), 0)).scalar())),
     }
-    withdrawals = scoped(Withdrawal).order_by(Withdrawal.created_at.desc()).limit(50).all()
+    most = 500 if pf['on'] else 50                 # a chosen period is listed in full, as far as a page can
+    withdrawals = scoped(Withdrawal).filter(*_within(pf, Withdrawal.created_at)).order_by(Withdrawal.created_at.desc()).limit(most).all()
     plan_paid = scoped(SubscriptionPayment).filter(SubscriptionPayment.balance_amount > 0,
-                                                   SubscriptionPayment.status.in_(('pending', 'paid', 'review'))) \
-        .order_by(SubscriptionPayment.id.desc()).limit(50).all()
-    sms_history = SmsCharge.query.filter_by(tenant_id=tid).order_by(SmsCharge.id.desc()).limit(100).all()
+                                                   SubscriptionPayment.status.in_(('pending', 'paid', 'review')),
+                                                   *_within(pf, SubscriptionPayment.created_at)) \
+        .order_by(SubscriptionPayment.id.desc()).limit(most).all()
+    sms_history = SmsCharge.query.filter_by(tenant_id=tid).filter(*_within(pf, SmsCharge.created_at)) \
+        .order_by(SmsCharge.id.desc()).limit(max(most, 100)).all()
     form = WithdrawalForm(phone=tenant.phone or '')
     if not Config.CLICKPESA_PAYOUTS:            # Lipa Namba is paid through ClickPesa only (switch in Platform: Billing)
         form.method.choices = [c for c in form.method.choices if c[0] != 'lipa']
     snippe_fee = _withdraw_fee('mobile') or _withdraw_fee('bank')
-    return render_template('earnings.html', stats=stats, withdrawals=withdrawals, plan_paid=plan_paid, form=form,
+    return render_template('earnings.html', stats=stats, pf=pf, within=within, withdrawals=withdrawals, plan_paid=plan_paid, form=form,
                            withdraw_fee=snippe_fee, fee_methods=[m for m in ('mobile', 'bank') if _via_snippe(m)],
                            fee_percent=_fee_percent(tenant), min_withdrawal=_min_withdrawal(), sms_price=Config.SMS_PRICE,
                            sms_history=sms_history,
@@ -10021,17 +10235,21 @@ def platform_payouts():
 # subscriptions, less what they cost and what was already taken out; withdrawn through Snippe with the password and
 # a code by SMS to PLATFORM_PHONE (set in .env on the server, so a stolen login can't send the code elsewhere).
 # ---------------------------------------------------------------------------
-def _platform_profit():
+def _platform_profit(pf=None):
+    """SafeNet's own earnings, all time or within a _day_period ('available' only means something for all time)."""
     total = lambda q, col: Decimal(str(q.with_entities(func.coalesce(func.sum(col), 0)).scalar()))
-    paid_platform = Payment.query.filter(Payment.status == 'paid', Payment.provider_account == 'platform')
+    paid_platform = Payment.query.filter(Payment.status == 'paid', Payment.provider_account == 'platform',
+                                         *_within(pf, _paid_or_made()))
     subs = SubscriptionPayment.query.filter(SubscriptionPayment.status == 'paid',
-                                            SubscriptionPayment.method.in_(tuple(paylib.PROVIDERS) + ('balance',)))
+                                            SubscriptionPayment.method.in_(tuple(paylib.PROVIDERS) + ('balance',)),
+                                            *_within(pf, func.coalesce(SubscriptionPayment.paid_at, SubscriptionPayment.created_at)))
     snippe_subs = total(subs.filter(SubscriptionPayment.method == 'snippe'),
                         SubscriptionPayment.amount - SubscriptionPayment.balance_amount + SubscriptionPayment.fee_amount)
-    sent = Withdrawal.query.filter(Withdrawal.status.in_(('paid', 'sending')))
-    taken = PlatformWithdrawal.query.filter(PlatformWithdrawal.status.in_(('sending', 'paid')))
+    sent = Withdrawal.query.filter(Withdrawal.status.in_(('paid', 'sending')), *_within(pf, Withdrawal.created_at))
+    taken = PlatformWithdrawal.query.filter(PlatformWithdrawal.status.in_(('sending', 'paid')),
+                                            *_within(pf, PlatformWithdrawal.created_at))
     p = dict(fees=total(paid_platform, Payment.fee_amount),
-             sms=total(SmsCharge.query.filter_by(method='balance'), SmsCharge.amount),
+             sms=total(SmsCharge.query.filter(SmsCharge.method == 'balance', *_within(pf, SmsCharge.created_at)), SmsCharge.amount),
              # with the mobile-money fee the business paid on top (since 2026-11; before, SafeNet bore Snippe's share)
              subs=total(subs, SubscriptionPayment.amount + SubscriptionPayment.fee_amount),
              subs_fees=Decimal(math.ceil(snippe_subs * Decimal(str(Config.SNIPPE_FEE_PERCENT)) / 100)),
@@ -10095,8 +10313,12 @@ def platform_earnings():
     elif not (_normalize_tz_phone(Config.PLATFORM_PHONE) and sms_is_configured()):
         problem = ('Set PLATFORM_PHONE in the .env file on the server (e.g. PLATFORM_PHONE=0712345678) and restart: '
                    'the code for every withdrawal goes to that phone.')
-    return render_template('platform/earnings.html', profit=_platform_profit(), problem=problem, banks=snippe.BANKS,
-                           items=PlatformWithdrawal.query.order_by(PlatformWithdrawal.id.desc()).limit(50).all(),
+    pf = _day_period()
+    profit = _platform_profit()
+    return render_template('platform/earnings.html', profit=profit, within=_platform_profit(pf) if pf['on'] else profit, pf=pf,
+                           problem=problem, banks=snippe.BANKS,
+                           items=PlatformWithdrawal.query.filter(*_within(pf, PlatformWithdrawal.created_at))
+                           .order_by(PlatformWithdrawal.created_at.desc()).limit(500 if pf['on'] else 50).all(),
                            code_phone=_normalize_tz_phone(Config.PLATFORM_PHONE))
 
 
@@ -11070,7 +11292,7 @@ def _refresh_deposit(reference, force=False):
         db.session.rollback()
         return None
     now = datetime.utcnow()
-    if d.status == 'pending' and (force or not d.checked_at or (now - d.checked_at).total_seconds() >= 3):
+    if d.status == 'pending' and (force or not d.checked_at or (now - d.checked_at).total_seconds() >= (8 if d.method == 'snippe' else 3)):
         d.checked_at = now
         try:
             result = paylib.check(_platform_account(d.method), reference, d.provider_id)
@@ -11599,6 +11821,8 @@ def snippe_webhook():
             payment.payer_name = name
             _name_customer(payment)
         _remember_fields('snippe:webhook_fields', event)
+        if payment.status == 'failed' and str(event.get('type') or '').endswith('.completed'):
+            payment.status = 'pending'      # completed after all: checked with Snippe just below, then settled
         db.session.commit()
     if by_ours:                             # signed by Snippe: now it's safe to tie the two together
         payment.provider_id = ref

@@ -20,9 +20,12 @@ import 'manage/sites.dart';
 import 'manage/sms.dart';
 import 'manage/team.dart';
 import 'manage/wallet.dart';
+import 'payment_sheet.dart';
 import 'web_page.dart';
 import '../account_actions.dart';
 import '../../ui/kit.dart';
+import '../../ui/period_bar.dart';
+import '../../ui/phone_bits.dart';
 
 class MoreScreen extends StatelessWidget {
   const MoreScreen({super.key});
@@ -251,6 +254,8 @@ class PaymentsScreen extends StatefulWidget {
 
 class _PaymentsScreenState extends State<PaymentsScreen> {
   late String status = widget.status;
+  Period period = const Period();
+  int shown = 30;          // how many are listed; "Show more" adds to it
 
   @override
   Widget build(BuildContext context) {
@@ -264,32 +269,66 @@ class _PaymentsScreenState extends State<PaymentsScreen> {
             for (final f in ['', 'paid', 'pending', 'failed'])
               Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 4),
-                child: SnChip(label: Text(f.isEmpty ? S.t('All') : S.t(f)), selected: status == f, onSelected: (_) => setState(() => status = f)),
+                child: SnChip(label: Text(f.isEmpty ? S.t('All') : S.t(f)), selected: status == f, onSelected: (_) => setState(() {
+                  status = f;
+                  shown = 30;
+                })),
               ),
           ]),
         ),
+        PeriodBar(value: period, onChanged: (p) => setState(() {
+              period = p;
+              shown = 30;
+            })),
         Expanded(
           child: Loader<Map<String, dynamic>>(
-            reloadKey: status,
-            load: () => s.api.get('/api/m/payments', {'status': status}),
+            reloadKey: '$status/${period.key}/$shown',
+            load: () => s.api.get('/api/m/payments', {'status': status, 'per': '$shown', ...period.query}),
             builder: (context, d, reload) => RefreshIndicator(
               onRefresh: reload,
               child: (d['items'] as List).isEmpty
-                  ? ListView(children: [EmptyView(icon: Icons.receipt_long_outlined, text: S.t('None yet.'))])
+                  ? ListView(children: [EmptyView(icon: Icons.receipt_long_outlined, text: S.t(period.id == 'all' ? 'None yet.' : 'Nothing in this period.'))])
                   : ListView(padding: const EdgeInsets.fromLTRB(16, 4, 16, 24), children: [
+                      if (d['totals'] is Map)
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(4, 4, 4, 10),
+                          child: Wrap(spacing: 14, runSpacing: 4, children: [
+                            Text('${d['period']}', style: const TextStyle(fontWeight: FontWeight.w700)),
+                            for (final t in (d['totals'] as Map).entries)
+                              Text('${S.t(t.key as String)}: ${money(t.value['amount'] as num, d['currency'] as String)} (${t.value['count']})',
+                                  style: TextStyle(color: stateColor(t.key as String), fontWeight: FontWeight.w600)),
+                          ]),
+                        ),
                       for (final p in d['items'] as List)
                         Padding(
                           padding: const EdgeInsets.only(bottom: 8),
                           child: SnCard(
                             child: SnTile(
+                              onTap: () async {
+                                final changed = await showSnSheet<Map<String, dynamic>>(context: context, isScrollControlled: true,
+                                    builder: (_) => PaymentSheet(payment: Map<String, dynamic>.from(p as Map), currency: d['currency'] as String));
+                                if (changed != null) reload();
+                              },
                               title: Text('${p['package']}', style: const TextStyle(fontWeight: FontWeight.w600)),
-                              subtitle: Text([
-                                localPhone(p['phone'] as String?),
-                                if (p['name'] != null) p['name'],
-                                when(p['created'] as String?),
-                                if (p['code'] != null) '#${p['code']}',
-                                if (p['site'] != null) p['site'],
-                              ].join(' · ')),
+                              subtitle: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                                Row(children: [
+                                  Flexible(child: Text(localPhone(p['phone'] as String?), maxLines: 1, overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(fontWeight: FontWeight.w700))),
+                                  CopyButton(plainPhone(p['phone'] as String)),
+                                ]),
+                                Text([
+                                  if (p['name'] != null) p['name'],
+                                  when(p['created'] as String?),
+                                  if (p['code'] != null) '#${p['code']}',
+                                  if (p['site'] != null) p['site'],
+                                ].join(' · ')),
+                                if (p['reason'] != null && p['status'] != 'pending')
+                                  Padding(
+                                    padding: const EdgeInsets.only(top: 2),
+                                    child: Text('${p['reason']}', maxLines: 2, overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(color: stateColor(p['status'] as String))),
+                                  ),
+                              ]),
                               trailing: Column(mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.end, children: [
                                 Text(money(p['amount'] as num, d['currency'] as String), style: const TextStyle(fontWeight: FontWeight.w700)),
                                 const SizedBox(height: 4),
@@ -297,6 +336,12 @@ class _PaymentsScreenState extends State<PaymentsScreen> {
                               ]),
                             ),
                           ),
+                        ),
+                      if ((d['total'] as num) > (d['items'] as List).length && shown < 300)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 4),
+                          child: SnButton(variant: SnVariant.light, size: SnSize.medium,
+                              onPressed: () => setState(() => shown = shown < 100 ? 100 : 300), child: Text(S.t('Show more'))),
                         ),
                     ]),
             ),
@@ -308,8 +353,15 @@ class _PaymentsScreenState extends State<PaymentsScreen> {
 }
 
 // ---------------------------------------------------------------- earnings
-class EarningsScreen extends StatelessWidget {
+class EarningsScreen extends StatefulWidget {
   const EarningsScreen({super.key});
+
+  @override
+  State<EarningsScreen> createState() => _EarningsScreenState();
+}
+
+class _EarningsScreenState extends State<EarningsScreen> {
+  Period period = const Period();
 
   @override
   Widget build(BuildContext context) {
@@ -317,9 +369,11 @@ class EarningsScreen extends StatelessWidget {
     return Scaffold(
       appBar: SnAppBar(title: Text(S.t('Earnings & withdrawals'))),
       body: Loader<Map<String, dynamic>>(
-        load: () => s.api.get('/api/m/earnings'),
+        reloadKey: period.key,
+        load: () => s.api.get('/api/m/earnings', period.query),
         builder: (context, d, reload) {
           final cur = d['currency'] as String;
+          final w = d['within'] as Map;          // the chosen period; the balance above is always today's
           return RefreshIndicator(
             onRefresh: reload,
             child: ListView(padding: const EdgeInsets.fromLTRB(16, 4, 16, 24), children: [
@@ -360,24 +414,31 @@ class EarningsScreen extends StatelessWidget {
                   ]),
                 ),
               const SizedBox(height: 12),
+              PeriodBar(value: period, padding: EdgeInsets.zero, onChanged: (p) => setState(() => period = p)),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(4, 4, 4, 8),
+                child: Text('${d['period']}', style: const TextStyle(fontWeight: FontWeight.w700)),
+              ),
               GridView.count(
                 crossAxisCount: 2,
                 shrinkWrap: true,
                 physics: const NeverScrollableScrollPhysics(),
                 mainAxisSpacing: 12,
                 crossAxisSpacing: 12,
-                childAspectRatio: 1.35,
+                childAspectRatio: 1.05,
                 children: [
-                  StatTile(icon: Icons.trending_up_rounded, label: S.t('Earned'), value: money(d['earned'] as num, cur), color: kGood),
-                  StatTile(icon: Icons.call_made_rounded, label: S.t('Withdrawn'), value: money(d['withdrawn'] as num, cur), color: kAccent),
-                  StatTile(icon: Icons.sms_outlined, label: S.t('SMS sent'), value: '${d['sms']['count']}', sub: money(d['sms']['amount'] as num, cur), color: Colors.teal),
-                  StatTile(icon: Icons.percent_rounded, label: S.t('Fees'), value: money(d['fees'] as num, cur), sub: '${d['fee_percent']}%', color: kWarn),
+                  StatTile(icon: Icons.phone_android_rounded, label: S.t('Mobile sales'), value: money(w['gross'] as num, cur), sub: '${w['count']}', color: kAccent),
+                  StatTile(icon: Icons.payments_outlined, label: S.t('Cash vouchers'), value: money(w['cash'] as num, cur), color: Colors.teal),
+                  StatTile(icon: Icons.trending_up_rounded, label: S.t('Earned'), value: money(w['earned'] as num, cur), color: kGood),
+                  StatTile(icon: Icons.call_made_rounded, label: S.t('Withdrawn'), value: money(w['withdrawn'] as num, cur), color: kAccent),
+                  StatTile(icon: Icons.sms_outlined, label: S.t('SMS sent'), value: '${w['sms_count']}', sub: money(w['sms'] as num, cur), color: Colors.teal),
+                  StatTile(icon: Icons.percent_rounded, label: S.t('Fees'), value: money(w['fees'] as num, cur), sub: '${d['fee_percent']}%', color: kWarn),
                 ],
               ),
               SectionTitle(S.t('Withdrawals')),
               SnCard(
                 child: (d['withdrawals'] as List).isEmpty
-                    ? EmptyView(icon: Icons.account_balance_outlined, text: S.t('None yet.'))
+                    ? EmptyView(icon: Icons.account_balance_outlined, text: S.t(period.id == 'all' ? 'None yet.' : 'Nothing in this period.'))
                     : Column(children: [
                         for (final w in d['withdrawals'] as List)
                           SnTile(

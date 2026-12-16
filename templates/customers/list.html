@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_copy.html" import copy with context %}
 
 {% block title %}{{ _('Customers') }} - {{ app_name }}{% endblock %}
 {% block page_title %}{{ _('Customers') }}{% endblock %}
@@ -51,7 +52,7 @@
                 {% for c in page.items %}
                 <tr>
                     <td><input type="checkbox" class="form-check-input cpick" name="cid" value="{{ c.id }}" form="pickForm" {{ 'disabled' if c.stopped_at }}></td>
-                    <td><a href="{{ url_for('payments', search=c.local_phone) }}" class="text-decoration-none" title="{{ _('Payments from this phone') }}"><strong>{{ c.name or '—' }}</strong><small class="d-block font-monospace">{{ c.local_phone }}</small></a>
+                    <td><a href="{{ url_for('payments', search=c.local_phone) }}" class="text-decoration-none" title="{{ _('Payments from this phone') }}"><strong>{{ c.name or '—' }}</strong><small class="d-block font-monospace">{{ c.local_phone }}</small></a>{{ copy(c.phone) }}
                         {% if c.stopped_at %}<small class="text-danger d-block">{{ _('Asked to stop offers') }}</small>{% endif %}
                         {% if c.note %}<small class="text-muted d-block">{{ c.note }}</small>{% endif %}</td>
                     <td>{{ c.purchases }}× <small class="d-block text-muted">{{ currency }} {{ '{:,.0f}'.format(c.spent or 0) }}</small></td>

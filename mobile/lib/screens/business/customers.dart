@@ -12,6 +12,7 @@ import '../../ui/widgets.dart';
 import 'shell.dart';
 import 'manage/sms.dart';
 import '../../ui/kit.dart';
+import '../../ui/phone_bits.dart';
 
 class CustomersScreen extends StatefulWidget {
   const CustomersScreen({super.key});
@@ -216,7 +217,7 @@ class CustomerScreen extends StatelessWidget {
               const SizedBox(height: 12),
               SnCard(
                 child: Column(children: [
-                  SnTile(leading: const Icon(Icons.phone_outlined), title: Text(localPhone(c['phone'] as String))),
+                  SnTile(leading: const Icon(Icons.phone_outlined), title: PhoneActions(c['phone'] as String)),
                   if (c['last_paid'] != null)
                     SnTile(
                       leading: const Icon(Icons.history_rounded),

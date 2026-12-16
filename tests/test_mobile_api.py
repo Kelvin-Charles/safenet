@@ -104,6 +104,34 @@ assert {x['code'] for x in one['codes']} >= {'50000001', '50000003'}, one
 assert J(fresh.get('/api/m/payments?status=paid', headers=H))['total'] == 3
 e = J(fresh.get('/api/m/earnings', headers=H))
 assert e['platform'] and e['earned'] == 4500.0, e
+assert e['within']['earned'] == 4500.0
+old = J(fresh.get('/api/m/earnings?period=custom&from=2020-01-01&to=2020-01-31', headers=H))       # a period with nothing in it
+assert old['within']['earned'] == 0 and old['earned'] == 4500.0 and old['balance'] == e['balance'] and old['period'] == '01/01/2020 – 31/01/2020', old
+pp = J(fresh.get('/api/m/payments?period=custom&from=2020-01-01&to=2020-01-31', headers=H))
+assert pp['total'] == 0 and pp['totals'] == {}, pp
+pp = J(fresh.get('/api/m/payments?per=2', headers=H))
+assert len(pp['items']) == 2 and pp['totals']['paid']['count'] == 3, pp
+# why one failed, in the phone's language; and asking again about a waiting one
+with app.app_context():
+    for ref, st, tid in (('F1', 'failed', TID), ('W1', 'pending', TID), ('X1', 'pending', T2)):
+        db.session.add(Payment(tenant_id=tid, site_id=HOSTEL if tid == TID else OTHER_SITE, reference=ref, package_name='Day', validity_minutes=1440,
+                               phone='255700000005', amount=Decimal(700), currency='TZS', provider='snippe', provider_account='platform', status=st,
+                               provider_id='s' + ref, message='429: Too many requests' if st == 'failed' else None))
+    db.session.commit()
+    ids = {p.reference: p.id for p in Payment.query.filter(Payment.reference.in_(('F1', 'W1', 'X1')))}
+f = J(fresh.get('/api/m/payments?status=failed', headers=H))['items'][0]
+assert 'too busy' in f['reason'] and f['phone'] == '255700000005' and f['code'] is None, f
+assert J(fresh.get('/api/m/payments?status=paid', headers=H))['items'][0]['reason'] is None
+import payments as paylib
+paylib.check = lambda account, ref, pid=None: {'state': 'failed', 'provider_status': 'FAILED', 'message': 'Customer cancelled the payment.'}
+r = J(fresh.post(f"/api/m/payments/{ids['W1']}/check", headers=H))
+assert r['status'] == 'failed' and r['reason'] == 'Customer cancelled the payment.', r
+assert fresh.post(f"/api/m/payments/{ids['X1']}/check", headers=H).status_code == 404
+# the same on the web page, with a copy button that gives the number as people type it
+web = app.test_client()
+web.get('/' + J(fresh.post('/api/m/web-link', headers=H, json={'path': '/payments'}))['url'].split('/', 3)[3], follow_redirects=True)
+page = web.get('/payments').text
+assert 'data-copy="0700000005"' in page and 'too busy' in page, page[:300]
 pk = J(fresh.get('/api/m/packages', headers=H))['items'][0]
 assert fresh.post(f"/api/m/packages/{pk['id']}", headers=H, json={'active': False}).status_code == 200
 assert J(fresh.get('/api/m/packages', headers=H))['items'][0]['active'] is False
@@ -116,6 +144,8 @@ assert J(fresh.get('/api/m/dashboard', headers=P))['balance'] is None
 assert fresh.post('/api/m/vouchers', headers=P, json={'count': 1, 'minutes': 60}).status_code == 403
 assert fresh.get('/api/m/customers', headers=P).status_code == 403
 assert fresh.get('/api/m/earnings', headers=P).status_code == 403
+
+assert fresh.post(f"/api/m/payments/{ids['W1']}/check", headers=P).status_code == 403
 
 # --- the dashboard in the app's browser: a one-time link, signed in
 link = J(fresh.post('/api/m/web-link', headers=H, json={'path': '/sites'}))['url']

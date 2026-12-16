@@ -90,7 +90,13 @@ def create_payment(amount, phone, reference, creds, webhook_url=None, customer=N
     }
     if webhook_url:
         body['webhook_url'] = webhook_url[:500]
-    return _request('POST', '/v1/payments', creds, body, idempotency_key=reference) or {}
+    for wait in (1.5, 4, None):          # too many requests just now: the guest is waiting, so try again in a moment
+        try:
+            return _request('POST', '/v1/payments', creds, body, idempotency_key=reference) or {}
+        except SnippeError as e:
+            if wait is None or not str(e).startswith('429'):
+                raise
+            time.sleep(wait)
 
 
 def find_payment(order_reference, creds, pages=5):

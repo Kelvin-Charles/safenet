@@ -1,10 +1,11 @@
 {% extends "base.html" %}
+{% from "_copy.html" import copy with context %}
 
 {% block title %}{{ _('Voucher') }} {{ v.code if v.code_final else '' }} - {{ app_name }}{% endblock %}
 {% block page_title %}{{ _('Voucher') }} {% if v.code_final %}<span class="font-monospace">{{ v.code }}</span>{% endif %}{% endblock %}
 
 {% macro when(d) %}{% if d %}{{ (d + offset).strftime('%d %b %Y %H:%M') }}{% else %}—{% endif %}{% endmacro %}
-{% macro phone(p) %}{% if p %}<a href="{{ url_for('payments', search=p) }}" class="font-monospace" title="{{ _('Payments from this phone') }}">{{ p }}</a>{% endif %}{% endmacro %}
+{% macro phone(p) %}{% if p %}<a href="{{ url_for('payments', search=p) }}" class="font-monospace" title="{{ _('Payments from this phone') }}">{{ p }}</a>{{ copy(p) }}{% endif %}{% endmacro %}
 
 {% block content %}
 {% set st = v.state %}
@@ -15,6 +16,7 @@
     {% elif st == 'expired' %}<span class="badge bg-light text-dark border">{{ _('Expired') }}</span>
     {% else %}<span class="badge bg-danger">{{ _('Disabled') }}</span>{% endif %}
     <span class="ms-auto"></span>
+    {% if st == 'unused' and v.code_final and can_print %}<a href="{{ url_for('print_vouchers', ids=v.id) }}" target="_blank" class="btn btn-sm btn-outline-primary"><i class="bi bi-printer"></i> {{ _('Print') }}</a>{% endif %}
     <a href="{{ url_for('edit_vouchers', ids=v.id) }}" class="btn btn-sm btn-outline-primary"><i class="bi bi-pencil"></i> {{ _('Edit') }}</a>
     <form method="POST" action="{{ url_for('toggle_voucher', voucher_id=v.id) }}" class="d-inline">
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">

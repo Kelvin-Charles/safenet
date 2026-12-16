@@ -11,6 +11,7 @@ import 'alerts.dart';
 import 'more.dart';
 import 'shell.dart';
 import '../../ui/kit.dart';
+import '../../ui/phone_bits.dart';
 
 class HomeScreen extends StatelessWidget {
   const HomeScreen({super.key, required this.onTab});
@@ -93,7 +94,10 @@ class HomeScreen extends StatelessWidget {
                           title: Text('${p['package']}', maxLines: 1, overflow: TextOverflow.ellipsis),
                           subtitle: Text('${localPhone(p['phone'] as String?)} · ${ago(p['at'] as String?)}${p['site'] != null ? ' · ${p['site']}' : ''}',
                               maxLines: 1, overflow: TextOverflow.ellipsis),
-                          trailing: Text(money(p['amount'] as num, s.currency), style: const TextStyle(fontWeight: FontWeight.w700)),
+                          trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+                            Text(money(p['amount'] as num, s.currency), style: const TextStyle(fontWeight: FontWeight.w700)),
+                            if (p['phone'] != null) CopyButton(plainPhone(p['phone'] as String)),
+                          ]),
                         ),
                     ]),
             ),

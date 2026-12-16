@@ -1,0 +1,2 @@
+{# A small button that copies a phone number the way people type it (0712345678), or any other text. #}
+{% macro copy(text) %}{% set t = text|string %}{% if text %}<button type="button" class="btn btn-link btn-sm p-0 ms-1 align-baseline text-muted" data-copy="{{ '0' ~ t[3:] if t|length == 12 and t[:3] == '255' else t }}" title="{{ _('Copy') }}" aria-label="{{ _('Copy') }} {{ t }}"><i class="bi bi-copy"></i></button>{% endif %}{% endmacro %}

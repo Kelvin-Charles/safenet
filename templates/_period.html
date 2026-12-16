@@ -1,0 +1,12 @@
+{# The period filter, inside a GET form: a list of periods, and two dates for "Choose dates". Needs `pf` (from _day_period);
+   pf_no_button when the form has its own button. #}
+<div><label class="form-label small mb-1" for="pfPeriod">{{ _('Period') }}</label>
+    <select name="period" id="pfPeriod" class="form-select" style="min-width: 11rem"
+            onchange="var d = document.getElementById('pfDates'); d.hidden = this.value !== 'custom'; if (this.value !== 'custom') { d.querySelectorAll('input').forEach(function (i) { i.disabled = true; }); this.form.submit(); }">
+        {% for key, label in pf.names %}<option value="{{ key }}" {{ 'selected' if pf.period == key }}>{{ label }}</option>{% endfor %}
+    </select></div>
+<div id="pfDates" {{ 'hidden' if pf.period != 'custom' }}><div class="d-flex flex-wrap gap-2 align-items-end">
+    <div><label class="form-label small mb-1" for="pfFrom">{{ _('From date') }}</label><input type="date" name="from" id="pfFrom" value="{{ pf.first or '' }}" class="form-control"></div>
+    <div><label class="form-label small mb-1" for="pfTo">{{ _('To date') }}</label><input type="date" name="to" id="pfTo" value="{{ pf.last or '' }}" class="form-control"></div>
+    {% if not pf_no_button %}<button class="btn btn-outline-primary" type="submit">{{ _('Show') }}</button>{% endif %}
+</div></div>

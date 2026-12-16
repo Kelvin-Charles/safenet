@@ -6,25 +6,26 @@
 {% macro tzs(v) %}{{ '{:,.0f}'.format(v) }}{% endmacro %}
 
 {% block content %}
+<form method="GET" class="d-flex flex-wrap gap-2 align-items-end mb-3">{% include "_period.html" %}</form>
 <div class="row mb-3">
-    <div class="col-md-4 mb-3"><div class="stat-card"><div class="stat-value text-success">{{ tzs(profit.available) }}</div><div class="stat-label">Available to take out (TZS)</div></div></div>
-    <div class="col-md-4 mb-3"><div class="stat-card"><div class="stat-value">{{ tzs(profit.earned) }}</div><div class="stat-label">Earned from businesses, all time</div></div></div>
-    <div class="col-md-4 mb-3"><div class="stat-card"><div class="stat-value">{{ tzs(profit.taken) }}</div><div class="stat-label">Already taken out (with Snippe's fees)</div></div></div>
+    <div class="col-md-4 mb-3"><div class="stat-card"><div class="stat-value text-success">{{ tzs(profit.available) }}</div><div class="stat-label">Available to take out right now (TZS)</div></div></div>
+    <div class="col-md-4 mb-3"><div class="stat-card"><div class="stat-value">{{ tzs(within.earned) }}</div><div class="stat-label">Earned from businesses: {{ pf.title }}</div></div></div>
+    <div class="col-md-4 mb-3"><div class="stat-card"><div class="stat-value">{{ tzs(within.taken) }}</div><div class="stat-label">Taken out (with Snippe's fees): {{ pf.title }}</div></div></div>
 </div>
 <div class="row">
     <div class="col-lg-6 mb-3">
         <div class="card h-100">
-            <div class="card-header"><i class="bi bi-calculator"></i> Where it comes from</div>
+            <div class="card-header"><i class="bi bi-calculator"></i> Where it comes from{% if pf.on %} <small class="text-muted">· {{ pf.title }}</small>{% endif %}</div>
             <div class="card-body">
                 <table class="table table-sm mb-2">
-                    <tr><td>SafeNet's fee on guest payments</td><td class="text-end">{{ tzs(profit.fees) }}</td></tr>
-                    <tr><td>SMS charged to businesses' balances</td><td class="text-end">{{ tzs(profit.sms) }}</td></tr>
-                    <tr><td>Subscriptions paid online <small class="text-muted">(with the mobile-money fee businesses pay on top)</small></td><td class="text-end">{{ tzs(profit.subs) }}</td></tr>
-                    <tr><td>Snippe's fee on subscriptions (estimated)</td><td class="text-end text-danger">−{{ tzs(profit.subs_fees) }}</td></tr>
-                    <tr><td>Payout fees SafeNet bore <small class="text-muted">(older payouts; businesses now pay it from what they receive)</small></td><td class="text-end text-danger">−{{ tzs(profit.payout_fees) }}</td></tr>
-                    <tr class="table-light"><td><strong>Earned</strong></td><td class="text-end"><strong>{{ tzs(profit.earned) }}</strong></td></tr>
-                    <tr><td>Taken out already</td><td class="text-end text-danger">−{{ tzs(profit.taken) }}</td></tr>
-                    <tr class="table-light"><td><strong>Available</strong></td><td class="text-end"><strong>{{ tzs(profit.available) }}</strong></td></tr>
+                    <tr><td>SafeNet's fee on guest payments</td><td class="text-end">{{ tzs(within.fees) }}</td></tr>
+                    <tr><td>SMS charged to businesses' balances</td><td class="text-end">{{ tzs(within.sms) }}</td></tr>
+                    <tr><td>Subscriptions paid online <small class="text-muted">(with the mobile-money fee businesses pay on top)</small></td><td class="text-end">{{ tzs(within.subs) }}</td></tr>
+                    <tr><td>Snippe's fee on subscriptions (estimated)</td><td class="text-end text-danger">−{{ tzs(within.subs_fees) }}</td></tr>
+                    <tr><td>Payout fees SafeNet bore <small class="text-muted">(older payouts; businesses now pay it from what they receive)</small></td><td class="text-end text-danger">−{{ tzs(within.payout_fees) }}</td></tr>
+                    <tr class="table-light"><td><strong>Earned</strong></td><td class="text-end"><strong>{{ tzs(within.earned) }}</strong></td></tr>
+                    <tr><td>Taken out{{ ' in this period' if pf.on else ' already' }}</td><td class="text-end text-danger">−{{ tzs(within.taken) }}</td></tr>
+                    {% if not pf.on %}<tr class="table-light"><td><strong>Available</strong></td><td class="text-end"><strong>{{ tzs(profit.available) }}</strong></td></tr>{% endif %}
                 </table>
                 <p class="small text-muted mb-0">Businesses' own money (their balances) is never part of this. Subscriptions paid by hand aren't counted (you already have that money). Check it against Snippe in <a href="{{ url_for('platform_reconcile', period='all') }}">Platform: Reconcile</a>.</p>
             </div>
@@ -70,7 +71,7 @@
     </div>
 </div>
 <div class="card">
-    <div class="card-header"><i class="bi bi-clock-history"></i> Your withdrawals</div>
+    <div class="card-header"><i class="bi bi-clock-history"></i> Your withdrawals{% if pf.on %} <small class="text-muted">· {{ pf.title }}</small>{% endif %}</div>
     <div class="card-body">
         {% if items %}
         <div class="table-responsive">
@@ -90,7 +91,7 @@
                 </tbody>
             </table>
         </div>
-        {% else %}<p class="text-muted mb-0">None yet.</p>{% endif %}
+        {% else %}<p class="text-muted mb-0">{{ 'None in this period.' if pf.on else 'None yet.' }}</p>{% endif %}
     </div>
 </div>
 {% endblock %}
