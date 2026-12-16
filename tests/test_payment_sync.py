@@ -126,6 +126,7 @@ with app.app_context():
     assert asked == [] and get('GONE1').status == 'failed', asked          # days old: every 4 hours; a final answer stays
 
     # each is claimed, so the other workers leave it alone; and only a few in one round
+    appmod.PAYMENT_CHECKS_A_ROUND = 5
     for i in range(9):
         made(f'MANY{i}', 3); rec(f'MANY{i}', 'pending')
     now = datetime.utcnow()
@@ -144,6 +145,8 @@ for ref in ('HOOK1', 'HOOK2'):
 with app.app_context():
     assert Payment.query.filter_by(reference='HOOK1').one().status == 'paid'
     assert Payment.query.filter_by(reference='HOOK2').one().status == 'failed'
+
+    assert appmod.Notification.query.filter(appmod.Notification.body.like('%HOOK2%')).count() == 0       # old: no alert now
 
     # plain words for what providers answer
     why = lambda status='failed', message=None, ps=None: appmod._payment_reason_en(

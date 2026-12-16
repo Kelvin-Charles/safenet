@@ -1,5 +1,6 @@
 from flask import Flask, render_template, redirect, url_for, flash, request, jsonify, abort, session, g, has_request_context, make_response, Response, send_file
 from flask_login import LoginManager, login_user, logout_user, login_required, current_user
+from contextlib import contextmanager
 from datetime import datetime
 from config import Config
 from models import WalletDeposit, Notification, PushDevice, DeletionRequest, Expense, SiteAddress, voucher_sites, Outage, OutageCredit, db, RuijieUsage, SmsCampaign, SmsContact, Offer, BillingPlan, SubscriptionPayment, SessionKick, Withdrawal, PlatformWithdrawal, VpnServer, Router, Admin, Plan, PlanAttribute, RadUser, RadCheck, RadReply, RadUserGroup, RadGroupCheck, RadGroupReply, RadAcct, Nas, RadPostAuth, Voucher, Package, Payment, Tenant, Gateway, Site, WifidogSession, PlatformSetting, SmsCharge, RateEvent, OmadaCounter
@@ -6899,6 +6900,8 @@ def _payment_problem(payment, problem, note=None):
         reason = (note or payment.message or '').strip().rstrip('.')
         if problem == 'failed' and payment.provider_status != 'FAILED' and any(w in reason.lower() for w in PAYMENT_RETRIED):
             return
+        if problem == 'failed' and payment.created_at and payment.created_at < datetime.utcnow() - timedelta(days=1):
+            return                  # settled days later by the sync: no news to anyone, it's on the Payments page
         ref = payment.reference
         if Notification.query.filter(Notification.tenant_id == payment.tenant_id, Notification.kind == 'failed',
                                      Notification.created_at >= payment.created_at - timedelta(minutes=1),
@@ -7225,7 +7228,7 @@ PAYMENT_UNKNOWN_MINUTES = 30     # a provider that still doesn't know a payment 
 
 
 PAYMENT_WATCH_DAYS = 21          # Snippe can complete a payment days after showing it as cancelled
-PAYMENT_CHECKS_A_ROUND = 5       # for each of the 4 workers: Snippe allows 60 requests a minute, and new payments need most of them
+PAYMENT_CHECKS_A_ROUND = 20      # a minute, by one worker: Snippe allows 60 requests a minute, and new payments need most of them
 # (age of the payment in minutes, seconds between checks): Snippe's webhook tells us at once anyway
 PAYMENT_CHECK_EVERY = ((10, 50), (60, 5 * 60), (24 * 60, 30 * 60), (None, 4 * 3600))
 
@@ -7244,7 +7247,7 @@ def _due_references(model, now):
     for id_, ref, created, checked in rows:
         if checked is not None and checked > now - _check_gap(now - created):
             continue
-        mine = model.query.filter(model.id == id_, model.status == 'pending',
+        mine = model.query.filter(model.id == id_,          # by id alone: locking the status index too would deadlock
                                   model.checked_at.is_(None) if checked is None else model.checked_at == checked) \
             .update({'checked_at': now}, synchronize_session=False)
         db.session.commit()
@@ -7286,12 +7289,26 @@ def _payments_sync_due():
             log.exception('deposit sync %s failed', ref)
 
 
+@contextmanager
+def _only_worker(name):
+    """True for one of the web server's workers at a time (a MariaDB named lock). The lock has its own connection: the
+    session gives its connection back at every commit, so it can't hold one."""
+    with db.engine.connect() as conn:
+        got = bool(conn.execute(text('SELECT GET_LOCK(:n, 0)'), {'n': name}).scalar())
+        try:
+            yield got
+        finally:
+            if got:
+                conn.execute(text('SELECT RELEASE_LOCK(:n)'), {'n': name})
+
+
 def _payments_sync_loop():
     while True:
         time.sleep(60)
         try:
-            with app.app_context():
-                _payments_sync_due()
+            with app.app_context(), _only_worker('safenet_payments') as mine:
+                if mine:
+                    _payments_sync_due()
         except Exception:
             log.exception('payment sync failed')
 
