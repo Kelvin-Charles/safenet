@@ -297,6 +297,10 @@ def run():
     _add_column('admins', 'push_off', "VARCHAR(255) NOT NULL DEFAULT ''")
     _add_column('gateways', 'is_down', 'BOOLEAN NOT NULL DEFAULT 0')
     _add_column('routers', 'is_down', 'BOOLEAN NOT NULL DEFAULT 0')
+    _add_column('routers', 'api_password_enc', 'TEXT')           # MikroTik stats and control
+    _add_column('routers', 'stats', 'TEXT')
+    _add_column('routers', 'stats_at', 'DATETIME')
+    _add_column('routers', 'stats_error', 'VARCHAR(16)')
     _add_column('sites', 'wifidog_down', 'BOOLEAN NOT NULL DEFAULT 0')
     _ensure_sites()
     _scrub_provider_messages()

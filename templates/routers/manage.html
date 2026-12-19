@@ -1,0 +1,127 @@
+{% extends "base.html" %}
+{% from "routers/_access.html" import access_lines %}
+
+{% block title %}{{ router.name }} - {{ app_name }}{% endblock %}
+{% block page_title %}{{ router.name }}{% endblock %}
+
+{% block content %}
+{% set csrf %}<input type="hidden" name="csrf_token" value="{{ csrf_token() }}">{% endset %}
+{% set act = url_for('router_action', router_id=router.id) %}
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+    <div>{% if card.state == 'online' %}<span class="badge bg-success">{{ _('Online') }}</span>{% else %}<span class="badge bg-danger">{{ _('Offline') }}</span>{% endif %}
+        {% if data %}<span class="text-muted small ms-1">{{ data.model }} · RouterOS {{ data.version }}{% if data.serial %} · {{ data.serial }}{% endif %}</span>{% endif %}</div>
+    <div class="d-flex gap-2">
+        <a class="btn btn-sm btn-outline-secondary" href="{{ url_for('router_manage', router_id=router.id) }}"><i class="bi bi-arrow-clockwise"></i> {{ _('Refresh') }}</a>
+        {% if data %}<form method="POST" action="{{ act }}" onsubmit="return confirm({{ _('Restart {name}? Guests drop off for about 2 minutes.', name=router.name)|tojson|forceescape }});">{{ csrf }}
+            <button class="btn btn-sm btn-outline-danger" name="action" value="reboot"><i class="bi bi-power"></i> {{ _('Restart router') }}</button></form>{% endif %}
+    </div>
+</div>
+{% if error %}<div class="alert alert-warning"><i class="bi bi-exclamation-triangle"></i> {{ error }}</div>{% endif %}
+
+{% if not data %}{% if card.setup %}
+<div class="card">
+    <div class="card-header"><i class="bi bi-terminal"></i> {{ _('Turn on stats and control') }}</div>
+    <div class="card-body">
+        <ol class="ps-3">
+            <li>{{ _('Open the router in Winbox or WebFig and click New Terminal.') }}</li>
+            <li>{{ _('Paste these lines and press Enter. It is safe to paste them again.') }}</li>
+            <li>{{ _('Come back here and press Refresh.') }}</li>
+        </ol>
+        <pre class="bg-dark text-light p-3 rounded small" id="script" style="white-space: pre-wrap">{{ access_lines(api_password, config.WG_SERVER_IP) }}</pre>
+        <button type="button" class="btn btn-outline-secondary btn-sm" onclick="navigator.clipboard.writeText(document.getElementById('script').innerText).then(() => this.textContent = {{ _('Copied')|tojson|forceescape }})"><i class="bi bi-clipboard"></i> {{ _('Copy') }}</button>
+        <p class="small text-muted mt-3 mb-0"><i class="bi bi-shield-lock"></i> {{ _('They make a user on the router that only SafeNet can use, through the VPN. It cannot see your Wi-Fi passwords. Keep these lines private.') }}</p>
+    </div>
+</div>
+{% endif %}{% else %}
+{% macro tile(icon, label, value, sub='', level=None) %}
+<div class="col-6 col-md-4 col-xl-2"><div class="card h-100"><div class="card-body py-3">
+    <div class="small text-muted"><i class="bi {{ icon }}"></i> {{ label }}</div>
+    <div class="fs-5 fw-bold">{{ value }}</div>
+    {% if level is not none %}<div class="progress mt-1" style="height: 5px"><div class="progress-bar {{ 'bg-danger' if level >= 90 else 'bg-warning' if level >= 70 else 'bg-success' }}" style="width: {{ level }}%"></div></div>{% endif %}
+    {% if sub %}<div class="small text-muted">{{ sub }}</div>{% endif %}
+</div></div></div>
+{% endmacro %}
+<div class="row g-3 mb-3">
+    {{ tile('bi-people', _('Guests logged in'), data.guests|length, _('{n} phones on the hotspot', n=data.phones) if data.phones is not none else '') }}
+    {{ tile('bi-arrow-down', _('Download now'), data.down_bps|bitrate, _('internet on {port}', port=data.wan) if data.wan else '') }}
+    {{ tile('bi-arrow-up', _('Upload now'), data.up_bps|bitrate) }}
+    {{ tile('bi-cpu', _('Processor'), '%d%%'|format(data.cpu) if data.cpu is not none else '–', '%d °C'|format(data.temp) if data.temp is not none else '', data.cpu) }}
+    {{ tile('bi-memory', _('Memory'), '%d%%'|format(data.memory) if data.memory is not none else '–', _('storage {n}% full', n=data.disk) if data.disk is not none else '', data.memory) }}
+    {{ tile('bi-clock-history', _('Running for'), data.uptime|uptime) }}
+</div>
+
+<div class="row g-3">
+    <div class="col-12">
+        <div class="card">
+            <div class="card-header"><i class="bi bi-people"></i> {{ _('Logged in now') }} ({{ data.guests|length }})</div>
+            <div class="card-body"><div class="table-responsive">
+                <table class="table table-sm align-middle mb-0">
+                    <thead><tr><th>{{ _('Phone') }}</th><th>{{ _('Logged in with') }}</th><th>{{ _('Online for') }}</th><th>{{ _('Data') }}</th><th></th></tr></thead>
+                    <tbody>
+                    {% for g in data.guests %}
+                    <tr>
+                        <td><span class="font-monospace small">{{ g.mac|upper }}</span><small class="d-block text-muted">{{ g.ip }}</small></td>
+                        <td>{% if g.voucher %}<a href="{{ url_for('open_login', name=g.user) }}" class="font-monospace">{{ g.user }}</a>{% if g.state in ('expired', 'disabled') %} <span class="badge bg-danger">{{ _(g.state|capitalize) }}</span>{% endif %}{% else %}{{ g.user or '–' }}{% endif %}</td>
+                        <td class="small">{{ g.seconds|uptime }}</td>
+                        <td class="small text-nowrap">↓ {{ g.down|filesizeformat }} · ↑ {{ g.up|filesizeformat }}</td>
+                        <td class="text-end text-nowrap">
+                            <form method="POST" action="{{ act }}" class="d-inline">{{ csrf }}<input type="hidden" name="mac" value="{{ g.mac }}">
+                                <button class="btn btn-sm btn-outline-secondary" name="action" value="kick"><i class="bi bi-x-circle"></i> {{ _('Log out') }}</button>
+                                <button class="btn btn-sm btn-outline-danger" name="action" value="block" title="{{ _('Block') }}" aria-label="{{ _('Block') }}" onclick="return confirm({{ _('Block this phone? It cannot join this Wi-Fi until you unblock it.')|tojson|forceescape }});"><i class="bi bi-slash-circle"></i></button>
+                            </form></td>
+                    </tr>
+                    {% else %}<tr><td colspan="5" class="text-muted text-center py-3">{{ _('Nobody is logged in right now.') }}</td></tr>{% endfor %}
+                    </tbody>
+                </table>
+            </div></div>
+        </div>
+    </div>
+
+    <div class="col-xl-6"><div class="card h-100">
+        <div class="card-header"><i class="bi bi-wifi"></i> {{ _('Wi-Fi') }}</div>
+        <div class="card-body">
+            {% for w in data.wifi %}
+            <form method="POST" action="{{ act }}" class="row g-2 align-items-end border-bottom pb-3 mb-2" onsubmit="return this.enable.checked || confirm({{ _('Turn this Wi-Fi off? Everyone on it loses the internet.')|tojson|forceescape }});">{{ csrf }}
+                <input type="hidden" name="iface" value="{{ w.iface }}">
+                <div class="col"><label class="form-label small mb-1">{{ _('Wi-Fi name') }} <span class="text-muted">· {{ w.iface }}{% if w.band %} · {{ w.band }}{% endif %}</span></label>
+                    <input name="name" class="form-control form-control-sm" maxlength="32" required value="{{ w.name }}"></div>
+                <div class="col-auto"><label class="form-check mb-1"><input class="form-check-input" type="checkbox" name="enable" value="1"{{ ' checked' if w.on }}> {{ _('On') }}</label></div>
+                <div class="col-auto"><button class="btn btn-sm btn-primary" name="action" value="wifi"><i class="bi bi-check2"></i> {{ _('Save') }}</button></div>
+            </form>
+            {% else %}<p class="text-muted small mb-0">{{ _('This router has no Wi-Fi of its own that SafeNet can change (the access points are separate).') }}</p>{% endfor %}
+        </div>
+    </div></div>
+
+    <div class="col-xl-6"><div class="card h-100">
+        <div class="card-header"><i class="bi bi-slash-circle"></i> {{ _('Blocked phones') }}</div>
+        <div class="card-body">
+            <form method="POST" action="{{ act }}" class="row g-2 mb-2" autocomplete="off">{{ csrf }}
+                <div class="col-md-5"><input name="mac" class="form-control form-control-sm" placeholder="8e:4a:3b:ef:71:6c" aria-label="{{ _('Phone MAC address') }}" required></div>
+                <div class="col-md-4"><input name="name" class="form-control form-control-sm" maxlength="60" placeholder="{{ _('Note (optional)') }}"></div>
+                <div class="col-md-3 d-grid"><button class="btn btn-sm btn-outline-danger" name="action" value="block">{{ _('Block') }}</button></div>
+            </form>
+            {% for b in data.blocked %}
+            <form method="POST" action="{{ act }}" class="d-flex justify-content-between align-items-center border-bottom py-1">{{ csrf }}<input type="hidden" name="mac" value="{{ b.mac }}">
+                <span class="font-monospace small">{{ b.mac|upper }}{% if b.name %} <span class="text-muted">· {{ b.name }}</span>{% endif %}</span>
+                <button class="btn btn-sm btn-link" name="action" value="unblock">{{ _('Unblock') }}</button>
+            </form>
+            {% else %}<p class="text-muted small mb-0">{{ _('No blocked phones.') }}</p>{% endfor %}
+        </div>
+    </div></div>
+
+    <div class="col-12"><div class="card">
+        <div class="card-header"><i class="bi bi-ethernet"></i> {{ _('Ports and connections') }}</div>
+        <div class="card-body"><div class="table-responsive">
+            <table class="table table-sm align-middle mb-0">
+                <thead><tr><th>{{ _('Name') }}</th><th>{{ _('Status') }}</th><th>{{ _('Data in') }}</th><th>{{ _('Data out') }}</th></tr></thead>
+                <tbody>{% for p in data.ports %}
+                <tr><td><strong>{{ p.name }}</strong>{% if p.name == data.wan %} <span class="badge bg-info text-dark">{{ _('Internet') }}</span>{% endif %}<small class="d-block text-muted">{{ p.type }}{% if p.note %} · {{ p.note }}{% endif %}</small></td>
+                    <td>{% if p.off %}<span class="badge bg-secondary">{{ _('Off') }}</span>{% elif p.up %}<span class="badge bg-success">{{ _('Connected') }}</span>{% else %}<span class="badge bg-light text-dark border">{{ _('Nothing connected') }}</span>{% endif %}</td>
+                    <td class="small">{{ p.down_bytes|filesizeformat }}</td><td class="small">{{ p.up_bytes|filesizeformat }}</td></tr>
+                {% endfor %}</tbody>
+            </table>
+        </div><p class="small text-muted mt-2 mb-0">{{ _('Data is counted since the router last started.') }}</p></div>
+    </div></div>
+</div>
+{% endif %}
+{% endblock %}

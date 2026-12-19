@@ -38,6 +38,7 @@
                         </td>
                         <td><small class="text-muted">{{ _('{mb} MB in', mb=((r.rx_bytes or 0) / 1048576)|round(1)) }} · {{ _('{mb} MB out', mb=((r.tx_bytes or 0) / 1048576)|round(1)) }}</small></td>
                         <td class="text-nowrap">
+                            {% if r.vendor == 'mikrotik' %}<a class="btn btn-sm btn-primary" href="{{ url_for('router_manage', router_id=r.id) }}"><i class="bi bi-speedometer2"></i> {{ _('Stats and control') }}</a>{% endif %}
                             <a class="btn btn-sm btn-outline-primary" href="{{ url_for('router_script', router_id=r.id) }}"><i class="bi bi-terminal"></i> {{ _('Setup script') }}</a>
                             <form method="POST" action="{{ url_for('toggle_router', router_id=r.id) }}" style="display:inline;">
                                 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">

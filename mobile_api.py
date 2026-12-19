@@ -363,7 +363,8 @@ def dashboard():
                           'sales': today['online_count'] + today['voucher_count']},
                    month={'total': _money(month['total']), 'sales': month['online_count'] + month['voucher_count']},
                    week=days, balance=_money(balance) if balance is not None else None, codes=codes,
-                   pending_payments=pending, sites=sites, recent=recent)
+                   pending_payments=pending, sites=sites, recent=recent,
+                   mikrotiks=[_mikrotik_json(c) for c in A._mikrotik_cards(tid, site)])
 
 
 @bp.route('/api/m/live')
@@ -1332,7 +1333,7 @@ def sites():
         devices.append({'name': gw.name, 'kind': 'Gateway', 'site': _site_name(gw.site_id), 'last': _iso(gw.last_seen_at),
                         'state': A._device_state(gw.last_seen_at, now) if gw.is_active else 'offline'})
     for r in A.scoped(A.Router).order_by(A.Router.name):
-        devices.append({'name': r.name, 'kind': 'MikroTik' if r.vendor == 'mikrotik' else 'Router', 'site': _site_name(r.site_id),
+        devices.append({'mikrotik': r.id if r.vendor == 'mikrotik' else None, 'name': r.name, 'kind': 'MikroTik' if r.vendor == 'mikrotik' else 'Router', 'site': _site_name(r.site_id),
                         'last': _iso(r.last_handshake_at), 'state': A._device_state(r.last_handshake_at, now) if r.is_active else 'offline'})
     for st in items:
         if st.wifidog_enabled:
@@ -1781,6 +1782,32 @@ def reyee_do(sid):
     d = d if isinstance(d, dict) else {}
     form = {k: ('1' if v is True else '' if v in (False, None) else str(v)[:200]) for k, v in d.items()}
     category, message = A._reyee_do(A._reyee_site_or_404(sid), form)
+    if category != 'success':
+        return _err(message, 400)
+    return jsonify(ok=True, message=message)
+
+
+# ---------------------------------------------------------------- business: MikroTik routers (over the VPN)
+def _mikrotik_json(c):
+    return {**c, 'site': _site_name(c['site_id']), 'last': _iso(c['last']), 'stats_at': _iso(c['stats_at'])}
+
+
+@bp.route('/api/m/routers/<int:rid>')
+def mikrotik(rid):
+    """A MikroTik's stats and guests, read from the router now. error: why it couldn't be."""
+    _need_login('admin')
+    router = A._mikrotik_or_404(rid)
+    data, error = A._mikrotik_read(router)
+    return jsonify(router=_mikrotik_json(A._mikrotik_card(router)), data=data, error=error)
+
+
+@bp.route('/api/m/routers/<int:rid>', methods=['POST'])
+def mikrotik_do(rid):
+    _need_login('admin')
+    d = request.get_json(silent=True)
+    d = d if isinstance(d, dict) else {}
+    form = {k: ('1' if v is True else '' if v in (False, None) else str(v)[:200]) for k, v in d.items()}
+    category, message = A._mikrotik_do(A._mikrotik_or_404(rid), form)
     if category != 'success':
         return _err(message, 400)
     return jsonify(ok=True, message=message)

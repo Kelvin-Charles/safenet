@@ -817,6 +817,10 @@ class Router(db.Model):
     rx_bytes = db.Column(db.BigInteger, default=0)
     tx_bytes = db.Column(db.BigInteger, default=0)
     is_down = db.Column(db.Boolean, nullable=False, default=False, server_default=db.false())   # "offline" alert sent
+    api_password_enc = db.Column(db.Text)                       # SafeNet's own user on a MikroTik (secretbox): stats and control
+    stats = db.Column(db.Text)                                  # JSON: what the router last said (routeros.read, without the guests)
+    stats_at = db.Column(db.DateTime)
+    stats_error = db.Column(db.String(16))                      # why the last read failed (RouterError.kind), None = it worked
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
 
     tenant = db.relationship('Tenant')

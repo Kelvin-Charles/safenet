@@ -1,5 +1,6 @@
 from flask import Flask, render_template, redirect, url_for, flash, request, jsonify, abort, session, g, has_request_context, make_response, Response, send_file
 from flask_login import LoginManager, login_user, logout_user, login_required, current_user
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from datetime import datetime
 from config import Config
@@ -27,6 +28,7 @@ import secretbox
 import omada
 import unifi
 import ruijie
+import routeros
 import migrations
 import push
 from mailer import send_mail
@@ -142,6 +144,25 @@ def set_language():
 
 # Context processor for global template variables
 app.jinja_env.filters['minutes'] = format_minutes      # 1440 -> '1 day'
+
+
+def _bitrate(bps):
+    """12300000 -> '12.3 Mbps'"""
+    if bps is None:
+        return '–'
+    return f'{bps / 1e6:.1f} Mbps' if bps >= 1e6 else f'{bps / 1e3:.0f} kbps'
+
+
+def _uptime(seconds):
+    """273900 -> '3d 4h'"""
+    if seconds is None:
+        return '–'
+    d, h, m = seconds // 86400, seconds % 86400 // 3600, seconds % 3600 // 60
+    return f'{d}d {h}h' if d else f'{h}h {m}m' if h else f'{m}m'
+
+
+app.jinja_env.filters['bitrate'] = _bitrate
+app.jinja_env.filters['uptime'] = _uptime
 app.jinja_env.filters['local'] = lambda dt, fmt='%Y-%m-%d %H:%M': local_time(dt, fmt)   # UTC -> viewer's time
 
 
@@ -600,7 +621,7 @@ def dashboard():
 
     hour = now_local.hour
     greeting = tr('Good morning') if hour < 12 else (tr('Good afternoon') if hour < 17 else tr('Good evening'))
-    return render_template('dashboard.html', greeting=greeting, site=site, devices=devices, health=health,
+    return render_template('dashboard.html', greeting=greeting, site=site, devices=devices, mikrotiks=_mikrotik_cards(tid, site), health=health,
                            last_telemetry=last_telemetry, users_online=users_online, via_hotspot=via_hotspot,
                            down_today=down_today, up_today=up_today, total_bytes=total_bytes,
                            avg_rate=(down_today + up_today) / since_midnight, hours=hours, peak=peak,
@@ -2966,6 +2987,7 @@ def start_background_jobs():
     threading.Thread(target=_ruijie_loop, name='ruijie-cloud', daemon=True).start()
     threading.Thread(target=_payments_sync_loop, name='payments-sync', daemon=True).start()
     threading.Thread(target=_alerts_loop, name='alerts', daemon=True).start()
+    threading.Thread(target=_mikrotik_loop, name='mikrotik', daemon=True).start()
 
 
 def _openapi_admin():
@@ -11032,6 +11054,7 @@ def router_script(router_id):
         db.session.commit()
     base = Config.PUBLIC_URL or request.host_url.rstrip('/')
     return render_template('routers/script.html', router=router, hub=hub, online=_router_online(router),
+                           api_password=_mikrotik_password(router) if router.vendor == 'mikrotik' else '',
                            private_key=secretbox.decrypt(router.private_key_enc), config=Config,
                            login_html=base + url_for('mikrotik_login_file', token=site.portal_token),
                            portal_host=urlparse(base).hostname,
@@ -11066,6 +11089,185 @@ def delete_router(router_id):
     db.session.commit()
     flash(tr('Router "{name}" removed.', name=name), 'success')
     return redirect(url_for('routers'))
+
+
+# MikroTik stats and control: SafeNet signs in to the router's API through the VPN with its own user, which the setup
+# script makes. One worker reads every router each minute and keeps the answer for the dashboards.
+MIKROTIK_USER = 'safenet'
+MIKROTIK_FRESH_SECONDS = 300       # older stats aren't shown as "now"
+
+
+def _mikrotik_password(router):
+    if not router.api_password_enc:
+        router.api_password_enc = secretbox.encrypt(secrets.token_hex(16))
+        db.session.commit()
+    return secretbox.decrypt(router.api_password_enc)
+
+
+def _mikrotik_fetch(ip, password):
+    """(data, error kind) of one router. No database here: it runs in threads."""
+    try:
+        with routeros.Api(ip, MIKROTIK_USER, password) as api:
+            return routeros.read(api), None
+    except routeros.RouterError as e:
+        return None, e.kind
+    except Exception:
+        log.exception('mikrotik %s: reading failed', ip)
+        return None, 'said'
+
+
+def _mikrotik_keep(router, data, error):
+    """Keep what the router said. The guests' names and phones stay on the router. Caller commits."""
+    router.stats_error = error
+    if data:
+        router.stats = json.dumps({**{k: v for k, v in data.items() if k not in ('guests', 'blocked', 'ports', 'wifi')}, 'guests': len(data['guests'])})
+        router.stats_at = datetime.utcnow()
+
+
+def _mikrotik_sync():
+    """Read every connected MikroTik that has SafeNet's user."""
+    items = Router.query.filter(Router.vendor == 'mikrotik', Router.is_active.is_(True), Router.api_password_enc.isnot(None),
+                                Router.last_handshake_at >= datetime.utcnow() - timedelta(minutes=5)).all()
+    jobs = [(r.id, r.tunnel_ip, secretbox.decrypt(r.api_password_enc)) for r in items]
+    db.session.commit()                      # no transaction open while the routers answer
+    if not jobs:
+        return 0
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        answers = list(pool.map(lambda j: _mikrotik_fetch(j[1], j[2]), jobs))
+    for (rid, *_), (data, error) in zip(jobs, answers):
+        router = db.session.get(Router, rid)
+        if router is not None:
+            _mikrotik_keep(router, data, error)
+    db.session.commit()
+    return sum(1 for data, _ in answers if data)
+
+
+def _mikrotik_loop():
+    while True:
+        time.sleep(60)
+        try:
+            with app.app_context(), _only_worker('safenet_mikrotik') as mine:
+                if mine:
+                    _mikrotik_sync()
+        except Exception:
+            log.exception('mikrotik sync failed')
+
+
+def _mikrotik_card(router, now=None):
+    """A router for the dashboards (web and app), from what's kept: no waiting for the router."""
+    now = now or datetime.utcnow()
+    fresh = bool(router.stats_at and (now - router.stats_at).total_seconds() < MIKROTIK_FRESH_SECONDS)
+    return {'id': router.id, 'name': router.name, 'site_id': router.site_id,
+            'state': _device_state(router.last_handshake_at, now) if router.is_active else 'offline',
+            'last': router.last_handshake_at, 'stats_at': router.stats_at, 'fresh': fresh,
+            'setup': router.stats_at is None or (not fresh and router.stats_error in ('login', 'refused')),     # SafeNet's user isn't on the router (yet)
+            'stats': json.loads(router.stats) if router.stats and fresh else None}
+
+
+def _mikrotik_cards(tid, site):
+    items = _site_filters(tid, site)['devices'](Router.query.filter_by(tenant_id=tid, vendor='mikrotik')).order_by(Router.name)
+    now = datetime.utcnow()
+    return [_mikrotik_card(r, now) for r in items]
+
+
+def _mikrotik_why(kind, router):
+    """What to do about a router SafeNet can't read, in words."""
+    if not router.is_active:
+        return tr('This router is disabled in SafeNet. Enable it on the Routers page.')
+    if not _router_online(router):
+        return tr('The router is not connected to SafeNet now. Check its power and internet.')
+    if router.stats_at is None or kind in ('login', 'refused'):
+        return tr('Stats and control are not turned on for this router yet. A few lines must be pasted into it once.')
+    return tr('The router is connected but did not answer in time. Try again in a minute.')
+
+
+def _mikrotik_or_404(router_id):
+    router = owned_or_404(Router, router_id)
+    if router.vendor != 'mikrotik' or (current_user.site_id and not current_user.is_superadmin and current_user.site_id != router.site_id):
+        abort(404)
+    return router
+
+
+def _mikrotik_read(router):
+    """What the router says now (the web page and the app): (data or None, why not)."""
+    if not (router.is_active and _router_online(router)):
+        return None, _mikrotik_why('unreachable', router)
+    ip, password = router.tunnel_ip, _mikrotik_password(router)
+    db.session.commit()
+    data, error = _mikrotik_fetch(ip, password)
+    _mikrotik_keep(router, data, error)
+    db.session.commit()
+    if not data:
+        return None, _mikrotik_why(error, router)
+    codes = {v.code: v for v in Voucher.query.filter(Voucher.tenant_id == router.tenant_id, Voucher.code.in_([g['user'] for g in data['guests']] or ['-']))}
+    for g in data['guests']:
+        g['voucher'] = g['user'] in codes
+        g['state'] = codes[g['user']].state if g['user'] in codes else ''
+    return data, None
+
+
+def _mikrotik_do(router, form):
+    """One change on the router (the web page and the app): ('success' or 'danger', message)."""
+    action = form.get('action')
+    mac = (_mac_norm(form.get('mac') or '') or '').upper()
+    if action in ('kick', 'block', 'unblock') and not mac:
+        return 'danger', tr('Enter a phone MAC address, like 8e:4a:3b:ef:71:6c.')
+    name = (form.get('name') or '').strip()
+    if action == 'wifi' and not 1 <= len(name.encode()) <= 32:
+        return 'danger', tr('The Wi-Fi name must be 1 to 32 characters.')
+    if action not in ('reboot', 'kick', 'block', 'unblock', 'wifi'):
+        abort(400)
+    if not (router.is_active and _router_online(router)):
+        return 'danger', _mikrotik_why('unreachable', router)
+    ip, password = router.tunnel_ip, _mikrotik_password(router)
+    db.session.commit()
+    try:
+        with routeros.Api(ip, MIKROTIK_USER, password) as api:
+            if action == 'reboot':
+                routeros.reboot(api)
+                done = tr('Restarting the router. Guests are back online in about 2 minutes.')
+            elif action == 'kick':
+                done = tr('{mac} is logged out.', mac=mac) if routeros.kick(api, mac) else tr('{mac} was not logged in.', mac=mac)
+            elif action == 'block':
+                routeros.block(api, mac, re.sub(r'[^\w\-@# ]', '', name, flags=re.ASCII)[:60].strip())
+                done = tr('{mac} is blocked on this router.', mac=mac)
+            elif action == 'unblock':
+                routeros.unblock(api, mac)
+                done = tr('{mac} can join again.', mac=mac)
+            else:
+                net = next((n for n in routeros.read(api)['wifi'] if n['iface'] == form.get('iface')), None)
+                if net is None:
+                    abort(404)
+                routeros.set_wifi(api, net, name, bool(form.get('enable')))
+                done = tr('Wi-Fi saved. Phones on it join again by themselves.') if form.get('enable') else tr('Wi-Fi {name} is off.', name=name)
+    except routeros.RouterError as e:
+        if e.kind != 'said':
+            return 'danger', _mikrotik_why(e.kind, router)
+        return 'danger', tr('The router did not do it: {error}', error=str(e)[:150])
+    log.info('mikrotik %s: %s %s by %s', router.id, action, mac or name, current_user.username)
+    return 'success', done
+
+
+@app.route('/routers/<int:router_id>/manage')
+@login_required
+@role_required('admin')
+def router_manage(router_id):
+    """A MikroTik's stats, read now, and its controls."""
+    router = _mikrotik_or_404(router_id)
+    data, error = _mikrotik_read(router)
+    return render_template('routers/manage.html', router=router, data=data, error=error, card=_mikrotik_card(router),
+                           api_password=_mikrotik_password(router), config=Config)
+
+
+@app.route('/routers/<int:router_id>/manage', methods=['POST'])
+@login_required
+@role_required('admin')
+def router_action(router_id):
+    _check_csrf()
+    router = _mikrotik_or_404(router_id)
+    category, message = _mikrotik_do(router, request.form)
+    flash(message, category)
+    return redirect(url_for('routers') if request.form.get('action') == 'reboot' and category == 'success' else url_for('router_manage', router_id=router.id))
 
 
 # ---------------------------------------------------------------------------

@@ -6,6 +6,7 @@ import 'package:safenet_app/core/api.dart';
 import 'package:safenet_app/core/session.dart';
 import 'package:safenet_app/core/strings.dart';
 import 'package:safenet_app/screens/business/live.dart';
+import 'package:safenet_app/screens/business/manage/mikrotik.dart';
 import 'package:safenet_app/screens/business/manage/reyee.dart';
 import 'package:safenet_app/screens/business/manage/wallet.dart';
 import 'package:safenet_app/screens/business/more.dart';
@@ -26,6 +27,19 @@ class FakeApi extends Api {
   @override
   Future<Map<String, dynamic>> get(String path, [Map<String, dynamic>? query]) async {
     gets.add((path, query));
+    if (path.startsWith('/api/m/routers/')) {
+      final off = path.endsWith('/2');
+      return {
+        'router': {'id': 1, 'name': 'we_connect', 'setup': off}, 'error': off ? 'Not turned on yet.' : null,
+        'data': off ? null : {
+          'model': 'hAP ax lite', 'version': '7.16', 'uptime': 273900, 'cpu': 12, 'memory': 95, 'wan': 'ether1', 'down_bps': 12300000, 'up_bps': 800000, 'phones': 9,
+          'guests': [{'user': '10825881', 'mac': '06:5A:00:00:00:07', 'ip': '10.5.50.7', 'seconds': 3723, 'down': 5000000, 'up': 1000, 'voucher': true, 'state': 'expired'}],
+          'wifi': [{'kind': 'wifi', 'iface': 'wifi1', 'name': 'Kisongo WiFi', 'on': true, 'band': ''}],
+          'blocked': [{'mac': '06:5A:00:00:00:08', 'name': 'Jirani'}],
+          'ports': [{'name': 'ether1', 'type': 'ether', 'up': true, 'off': false, 'down_bytes': 1000000, 'up_bytes': 2000, 'note': ''}],
+        },
+      };
+    }
     if (path == '/api/m/vouchers/print') {
       return {'total': total, 'most': 2000, 'batches': [{'name': 'Duka', 'count': 12}, {'name': 'Hostel', 'count': 3}]};
     }
@@ -246,5 +260,45 @@ void main() {
     await wait();
     expect(s.api.posts.single.$1, '/api/m/payments/3/check');
     await t.pump(const Duration(seconds: 6));
+  });
+
+  testWidgets('MikroTik: stats, log out, Wi-Fi off after asking, restart', (t) async {
+    final s = await show(t, const MikrotikScreen(id: 1, name: 'we_connect'));
+    Future<void> wait() async {
+      for (var i = 0; i < 4; i++) {
+        await t.pump(const Duration(milliseconds: 400));
+      }
+    }
+
+    await wait();
+    for (final x in ['12.3 Mbps', '800 kbps', '3d 4h', '12%', '95%', '10825881', 'Kisongo WiFi', 'ether1 · Internet']) {
+      expect(find.text(x), findsOneWidget, reason: x);
+    }
+    await t.tap(find.byTooltip('Log out'));
+    await wait();
+    expect(s.api.posts, isEmpty);
+    await t.tap(find.text('Log out').last);
+    await wait();
+    expect(s.api.posts.single, isA<(String, Map<String, dynamic>?)>().having((p) => p.$1, 'path', '/api/m/routers/1').having((p) => p.$2, 'body', {'action': 'kick', 'mac': '06:5A:00:00:00:07'}));
+    await t.tap(find.text('Kisongo WiFi'));
+    await wait();
+    await t.tap(find.text('Save Wi-Fi'));
+    await wait();
+    expect(s.api.posts.last.$2, {'action': 'wifi', 'iface': 'wifi1', 'name': 'Kisongo WiFi', 'enable': true});
+    await t.tap(find.text('Restart router'));
+    await wait();
+    await t.tap(find.text('Restart'));
+    await wait();
+    expect(s.api.posts.last.$2, {'action': 'reboot'});
+    await t.pump(const Duration(seconds: 6));
+  });
+
+  testWidgets('MikroTik: not set up yet, and the home card', (t) async {
+    await show(t, const MikrotikScreen(id: 2, name: 'we_connect'));
+    expect(find.text('Not turned on yet.'), findsOneWidget);
+    expect(find.text('Turn on stats and control'), findsOneWidget);
+    await t.pumpWidget(const SizedBox());
+    await show(t, const Scaffold(body: MikrotikCard(router: {'id': 1, 'name': 'Duka', 'state': 'online', 'stats': {'guests': 2, 'down_bps': 12300000, 'up_bps': null, 'cpu': 12, 'uptime': 720}})));
+    expect(find.text('2 guests · ↓ 12.3 Mbps  ↑ – · CPU 12% · on for 12m'), findsOneWidget);
   });
 }

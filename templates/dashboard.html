@@ -256,6 +256,33 @@
         </div>
     </div>
 
+    {% if mikrotiks %}
+    <!-- MikroTik routers -->
+    <div class="mb-3"><div class="eyebrow">MikroTik</div><h2 class="sec">{{ _('Your routers now') }}</h2></div>
+    <div class="row mb-4">
+        {% for m in mikrotiks %}
+        <div class="col-md-6{{ ' col-xl-4' if mikrotiks|length > 2 }}"><div class="panel">
+            <div class="d-flex justify-content-between align-items-start gap-2">
+                <div><span class="dot {{ m.state }}"></span><strong>{{ m.name }}</strong>
+                    <div class="sub">{% if m.stats %}{{ m.stats.model }} · RouterOS {{ m.stats.version }}{% elif m.state == 'offline' %}{{ _('Offline') }} · {{ ago(m.last) }}{% endif %}</div></div>
+                {% if current_user.has_role('admin') %}<a href="{{ url_for('router_manage', router_id=m.id) }}" class="btn btn-sm btn-outline-primary text-nowrap">{{ _('Turn on stats') if m.setup and not m.stats else _('Control') }}</a>{% endif %}
+            </div>
+            {% if m.stats %}
+            <div class="row row-cols-2 mt-1" style="--bs-gutter-y: .25rem">
+                <div class="col"><div class="kv"><span>{{ _('Guests') }}</span><strong>{{ m.stats.guests }}</strong></div></div>
+                <div class="col"><div class="kv"><span>{{ _('Running for') }}</span><strong>{{ m.stats.uptime|uptime }}</strong></div></div>
+                <div class="col"><div class="kv"><span>{{ _('Download') }}</span><strong>{{ m.stats.down_bps|bitrate }}</strong></div></div>
+                <div class="col"><div class="kv"><span>{{ _('Upload') }}</span><strong>{{ m.stats.up_bps|bitrate }}</strong></div></div>
+                <div class="col"><div class="kv"><span>{{ _('Processor') }}</span><strong{% if (m.stats.cpu or 0) >= 90 %} style="color: var(--bad)"{% endif %}>{{ '%d%%'|format(m.stats.cpu) if m.stats.cpu is not none else '–' }}</strong></div></div>
+                <div class="col"><div class="kv"><span>{{ _('Memory') }}</span><strong{% if (m.stats.memory or 0) >= 90 %} style="color: var(--bad)"{% endif %}>{{ '%d%%'|format(m.stats.memory) if m.stats.memory is not none else '–' }}</strong></div></div>
+            </div>
+            <div class="sub">{{ _('Updated') }} {{ ago(m.stats_at) }}</div>
+            {% elif m.state != 'offline' %}<p class="sub mt-2 mb-0">{{ _('Connected. Paste a few lines into the router once to see its stats here and control it.') if m.setup else _('Connected, but it has not answered for a few minutes.') }}</p>{% endif %}
+        </div></div>
+        {% endfor %}
+    </div>
+    {% endif %}
+
     <div class="row mb-4">
         <!-- Fleet -->
         <div class="col-xl-7">

@@ -7,6 +7,7 @@ import '../../../core/strings.dart';
 import '../../../ui/theme.dart';
 import '../../../ui/widgets.dart';
 import '../web_page.dart';
+import 'mikrotik.dart';
 import 'reyee.dart';
 import '../../../ui/kit.dart';
 
@@ -142,6 +143,9 @@ class _SitesScreenState extends State<SitesScreen> {
                             ),
                           ),
                         ]),
+                        onTap: x['mikrotik'] != null && s.can('packages')
+                            ? () => Navigator.push(context, MaterialPageRoute(builder: (_) => MikrotikScreen(id: x['mikrotik'] as int, name: '${x['name']}')))
+                            : null,
                         title: Text('${x['name']}', style: const TextStyle(fontWeight: FontWeight.w600)),
                         subtitle: Text([x['kind'], if (x['site'] != null) x['site'], x['last'] != null ? ago(x['last'] as String?) : S.t('never connected')].join(' · ')),
                         trailing: Pill(

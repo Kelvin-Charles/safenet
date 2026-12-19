@@ -8,6 +8,7 @@ import '../../core/strings.dart';
 import '../../ui/theme.dart';
 import '../../ui/widgets.dart';
 import 'alerts.dart';
+import 'manage/mikrotik.dart';
 import 'more.dart';
 import 'shell.dart';
 import '../../ui/kit.dart';
@@ -63,6 +64,10 @@ class HomeScreen extends StatelessWidget {
                   ),
                 ),
               ),
+            if ((d['mikrotiks'] as List? ?? const []).isNotEmpty) ...[
+              SectionTitle(S.t('MikroTik routers')),
+              for (final r in d['mikrotiks'] as List) MikrotikCard(router: r as Map, onDone: reload),
+            ],
             SectionTitle(S.t('Last 7 days'), trailing: Text(money(_sum(d['week']), s.currency), style: const TextStyle(fontWeight: FontWeight.w600))),
             SnCard(child: Padding(padding: const EdgeInsets.fromLTRB(8, 20, 16, 8), child: SizedBox(height: 180, child: _WeekChart(week: d['week'] as List)))),
             if ((d['sites'] as List).length > 1) ...[

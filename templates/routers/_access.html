@@ -1,0 +1,10 @@
+{# The lines that let SafeNet read and control a MikroTik: its own limited user, reachable only through the VPN. Safe to paste again. #}
+{% macro access_lines(password, hub) %}# SafeNet reads the router's stats and controls it (only SafeNet, only through the VPN)
+/user remove [find name="safenet"]
+/user group remove [find name="safenet"]
+/user group add name=safenet policy=read,write,reboot,api,test
+/user add name=safenet group=safenet password="{{ password }}" address={{ hub }}/32 comment="SafeNet"
+:if ([/ip service get api disabled]) do={ /ip service set api disabled=no port=8728 address={{ hub }}/32 } else={ :local a [/ip service get api address]; :if (([:len $a] > 0) and ([:typeof [:find [:tostr $a] "{{ hub }}"]] = "nil")) do={ /ip service set api address=($a, "{{ hub }}/32") } }
+/ip firewall filter remove [find comment="SafeNet: stats and control"]
+/ip firewall filter add chain=input src-address={{ hub }} in-interface=safenet-wg action=accept comment="SafeNet: stats and control"
+:do { /ip firewall filter move [find comment="SafeNet: stats and control"] destination=[:pick [find chain=input dynamic=no] 0] } on-error={}{% endmacro %}
