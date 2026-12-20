@@ -762,6 +762,12 @@ class Withdrawal(db.Model):
     fee_charged = db.Column(db.Numeric(10, 2))                # the payout fee the business pays: taken from what it receives
     payout_receiver = db.Column(db.String(100))               # name ClickPesa found for the number
     payout_error = db.Column(db.String(255))                  # why the last automatic payout failed
+    payout_started_at = db.Column(db.DateTime)                # when the provider was last asked to send it
+
+    @property
+    def payout_unclear(self):
+        """The provider was asked to send it but its answer never came: the money may have left."""
+        return self.status == 'sending' and (not self.payout_status or (self.payout_provider == 'snippe' and not self.payout_id))
     reference = db.Column(db.String(64))                      # payout transaction id
     note = db.Column(db.String(255))
     requested_by_id = db.Column(db.Integer, db.ForeignKey('admins.id', ondelete='SET NULL'))

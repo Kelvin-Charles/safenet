@@ -84,7 +84,7 @@
                     <td>{{ tzs(w.amount) }}{% if w.payout_fee %}<small class="text-muted d-block">fee {{ tzs(w.payout_fee) }}</small>{% endif %}</td>
                     <td>{{ w.destination }}{% if w.account_name %}<small class="text-muted d-block">{{ w.account_name }}</small>{% endif %}</td>
                     <td>{% if w.status == 'paid' %}<span class="badge bg-success">Paid</span> <small class="text-muted">{{ w.payout_id or '' }}</small>
-                        {% elif w.status == 'sending' %}<span class="badge bg-info text-dark">Sending</span>
+                        {% elif w.status == 'sending' %}<span class="badge bg-info text-dark">Sending</span> <small class="text-danger">{{ w.payout_error or '' }}</small>
                         {% elif w.status == 'verifying' %}<a href="{{ url_for('platform_withdraw_confirm', pid=w.id) }}" class="badge bg-warning text-dark">Enter the SMS code</a>
                         {% elif w.status == 'failed' %}<span class="badge bg-danger">Failed</span> <small class="text-muted">{{ w.payout_error or '' }}</small>
                         {% else %}<span class="badge bg-secondary">Cancelled</span>{% endif %}</td></tr>

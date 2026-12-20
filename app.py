@@ -7343,6 +7343,7 @@ def _payments_sync_loop():
             with app.app_context(), _only_worker('safenet_payments') as mine:
                 if mine:
                     _payments_sync_due()
+                    _settle_unclear_payouts()
         except Exception:
             log.exception('payment sync failed')
 
@@ -10214,9 +10215,70 @@ def _finish_withdrawal(w, status, reference=None, note=None):
                        f'was not approved{": " + note if note else ""}. It is back in your balance.')
 
 
+# When a provider doesn't answer a payout request, the money may have left. The withdrawal then stays 'sending' (so nobody
+# can send it again, pay it by hand or reject it) and the payout is looked up by our reference: after 2 minutes (the request
+# itself is over by then), and only when the provider still doesn't have it after 15 is it taken as never sent.
+PAYOUT_LOOKUP_MINUTES, PAYOUT_LOST_MINUTES = 2, 15
+
+
+def _payout_refused(error):
+    """The provider clearly said no, so nothing was sent. Anything else (no answer, its own error, a reference it
+    already has) leaves open whether the money left."""
+    return bool(re.match(r'4\d\d\b', str(error))) and not str(error).startswith(('408', '409')) and 'already used' not in str(error)
+
+
+def _snippe_payout_by_ref(ref, since):
+    """(the payout at Snippe with our reference or None, whether its whole list since then was read)"""
+    items, complete = snippe.list_payouts(_platform_snippe_creds(), (since - timedelta(hours=1)).strftime('%Y-%m-%dT%H:%M:%S'))
+    return next((x for x in items if str((x.get('metadata') or {}).get('order_reference') or '') == ref), None), complete
+
+
+def _find_unclear_payout(w):
+    """Look up a payout whose answer was lost. True once the provider's record is tied to the withdrawal. Caller commits."""
+    started = w.payout_started_at or w.created_at
+    age = datetime.utcnow() - started
+    if age < timedelta(minutes=PAYOUT_LOOKUP_MINUTES):
+        return False
+    try:
+        if w.payout_provider == 'snippe':
+            tx, complete = _snippe_payout_by_ref(w.payout_ref, started)
+        else:
+            tx, complete = clickpesa.query_payout(w.payout_ref), True
+    except (clickpesa.ClickPesaError, snippe.SnippeError) as e:
+        log.warning('looking for payout %s failed: %s', w.payout_ref, e)
+        return False
+    if tx:
+        if w.payout_provider == 'snippe':
+            w.payout_id = str(tx.get('reference') or '')[:64] or None
+            w.payout_fee = Decimal(str(((tx.get('fees') or {}).get('value')) or 0))
+        else:
+            w.payout_fee = Decimal(str(tx.get('fee') or 0))
+        w.payout_status, w.payout_error = str(tx.get('status') or 'pending').upper()[:16], None
+        log.info('payout %s found after a lost answer', w.payout_ref)
+        return True
+    if complete and age >= timedelta(minutes=PAYOUT_LOST_MINUTES):
+        name = paylib.PROVIDERS.get(w.payout_provider or 'clickpesa')
+        w.status, w.payout_error, w.payout_ref = 'requested', f'{name} did not get the request, so nothing was sent. Send it again.', None
+        notify(None, 'platform', (f'Withdrawal to send again: {w.tenant.name}', f'{w.tenant.currency} {w.amount:,.0f}: {w.payout_error}'),
+               people=_superadmins())
+        for admin in _superadmins():
+            send_mail(admin.email, f'Withdrawal to send again: {w.tenant.name} {w.tenant.currency} {w.amount:,.0f}',
+                      f'{w.payout_error}\n\n{_link("platform_payouts")}\n')
+    return False
+
+
+def _settle_unclear_payouts():
+    """Every minute: the payouts whose answer was lost."""
+    for wid in [w.id for w in Withdrawal.query.filter_by(status='sending').limit(50) if w.payout_unclear]:
+        _refresh_withdrawal(Withdrawal.query.filter_by(id=wid).with_for_update().populate_existing().one())
+        db.session.commit()
+
+
 def _refresh_withdrawal(w):
     """Ask the provider how a payout that is being sent is doing. Caller commits."""
     if w.status != 'sending' or not w.payout_ref:
+        return
+    if w.payout_unclear and not _find_unclear_payout(w):
         return
     try:
         if w.payout_provider == 'snippe':
@@ -10266,8 +10328,8 @@ def _lipa_provider_code(providers, network, chosen=None):
 @superadmin_required
 def platform_payouts():
     status = request.args.get('status', 'requested')
-    for w in Withdrawal.query.filter_by(status='sending').limit(20):     # settle payouts in flight
-        _refresh_withdrawal(w)
+    for wid in [w.id for w in Withdrawal.query.filter_by(status='sending').limit(20)]:     # settle payouts in flight
+        _refresh_withdrawal(Withdrawal.query.filter_by(id=wid).with_for_update().populate_existing().one())
     db.session.commit()
     query = Withdrawal.query
     if status == 'requested':
@@ -10338,9 +10400,21 @@ def _send_platform_code(pw):
 
 def _refresh_platform_withdrawal(pw):
     """How Snippe's payout is doing. Caller commits."""
-    if pw.status != 'sending' or not pw.payout_id:
+    if pw.status != 'sending':
         return
     try:
+        if not pw.payout_id:                  # the answer to our request was lost: look for it by our reference
+            age = datetime.utcnow() - (pw.processed_at or pw.created_at)
+            if not pw.payout_ref or age < timedelta(minutes=PAYOUT_LOOKUP_MINUTES):
+                return
+            tx, complete = _snippe_payout_by_ref(pw.payout_ref, pw.created_at)
+            if tx:
+                pw.payout_id, pw.payout_error = str(tx.get('reference') or '')[:64] or None, None
+                pw.payout_fee = Decimal(str(((tx.get('fees') or {}).get('value')) or 0))
+            elif complete and age >= timedelta(minutes=PAYOUT_LOST_MINUTES):
+                pw.status, pw.payout_error, pw.processed_at = 'failed', 'Snippe did not get the request, so nothing was sent.', datetime.utcnow()
+            if not pw.payout_id:
+                return
         data = snippe.get_payout(pw.payout_id, _platform_snippe_creds())
     except snippe.SnippeError as e:
         log.warning('platform payout %s check failed: %s', pw.payout_ref, e)
@@ -10481,10 +10555,18 @@ def platform_withdraw_confirm(pid):
         pw.otp_hash, pw.payout_ref = None, pw.payout_ref or f'PW{pw.id}X{secrets.token_hex(3).upper()}'
         creds = _platform_snippe_creds()
         target = dict(bank=pw.bank_name, account=pw.bank_account) if pw.method == 'bank' else dict(phone=pw.phone)
+        pw.status, pw.processed_at = 'sending', datetime.utcnow()      # saved before the money can leave
+        db.session.commit()
         try:
             tx = snippe.create_payout(pw.amount, pw.payout_ref, creds, pw.account_name or 'SafeNet', narration='SafeNet earnings',
                                       webhook_url=_link('snippe_webhook') if creds.webhook_key else None, **target)
         except snippe.SnippeError as e:
+            if not _payout_refused(e):
+                pw.payout_error = 'Snippe gave no clear answer. SafeNet is checking whether the money left.'
+                db.session.commit()
+                flash(f'Snippe gave no clear answer, so the money may have left. Open this page again in {PAYOUT_LOST_MINUTES} minutes '
+                      'to see whether it did, before you withdraw again.', 'warning')
+                return redirect(url_for('platform_earnings'))
             pw.status, pw.payout_error, pw.processed_at = 'failed', f'Snippe: {e}'[:255], datetime.utcnow()
             db.session.commit()
             flash(f'Snippe did not send it: {e}', 'danger')
@@ -10832,6 +10914,10 @@ def send_payout(wid):
     if error:
         flash(error, 'danger')
         return back if not error.startswith('Choose') else redirect(url_for('send_payout', wid=w.id, via=via))
+    if w.payout_unclear:
+        flash(f'{paylib.PROVIDERS[via]} gave no clear answer, so the money may have left. SafeNet checks by itself and shows it here within '
+              f'about {PAYOUT_LOST_MINUTES} minutes. Do not pay it another way meanwhile.', 'warning')
+        return back
     flash(f'{w.tenant.currency} {w.sent_amount:,.0f} sent to {w.destination} (fee {w.fee_charged or 0:,.0f}, paid by the business).' if w.status == 'paid' else
           f'Payout to {w.destination} accepted by {paylib.PROVIDERS[via]}. It shows as paid once {paylib.PROVIDERS[via]} confirms it.',
           'success')
@@ -10878,8 +10964,22 @@ def _payout_fee_problem(w, fee):
 
 def _send_payout_now(w, via, bank=None, provider=None):
     """Send a withdrawal (status 'requested', row locked) through `via`. Commits. Returns None, or why it wasn't sent
-    (then it stays in the platform admin's queue)."""
-    wid = w.id
+    (then it stays in the platform admin's queue). Without a clear answer it stays 'sending' until the payout is found
+    at the provider (_find_unclear_payout), so it can't be paid twice."""
+    wid, asked = w.id, False
+
+    def asking():                # saved before the money can leave: a lost answer, or a restart, can't hide it
+        nonlocal asked
+        w.status, w.payout_provider, w.payout_started_at, asked = 'sending', via, datetime.utcnow(), True
+        w.payout_id = w.payout_status = w.payout_error = None
+        if current_user and getattr(current_user, 'is_authenticated', False) and current_user.is_superadmin:
+            w.processed_by_id = current_user.id
+        db.session.commit()
+
+    def answered():              # the row as it is now, locked
+        return Withdrawal.query.filter_by(id=wid).with_for_update().populate_existing().one()
+
+    fee_before = w.fee_charged
     if not w.payout_ref:
         w.payout_ref = f'WD{w.id}X{secrets.token_hex(3).upper()}'
     try:
@@ -10901,8 +11001,10 @@ def _send_payout_now(w, via, bank=None, provider=None):
                 Withdrawal.query.filter_by(id=wid_).update({'payout_error': msg[:255]})
                 db.session.commit()
                 return msg
+            asking()
             tx = snippe.create_payout(w.amount - fee, w.payout_ref, creds, name, narration=f'SafeNet earnings {w.tenant.name}',
                                       webhook_url=_link('snippe_webhook') if creds.webhook_key else None, **target)
+            w = answered()
             w.payout_id = str(tx.get('reference') or '')[:64] or None
             w.payout_status = str(tx.get('status') or 'pending').upper()[:16]
             w.payout_fee = Decimal(str(((tx.get('fees') or {}).get('value')) or 0))
@@ -10920,7 +11022,9 @@ def _send_payout_now(w, via, bank=None, provider=None):
             fee = _payout_fee_due(w, lambda: (clickpesa.preview_payout(w.amount, w.payout_ref, **target) or {}).get('fee'))
             if fee is None or w.amount - fee < 1:
                 return _payout_fee_problem(w, fee)
+            asking()
             tx = clickpesa.create_payout(w.amount - fee, w.payout_ref, **target)
+            w = answered()
             w.payout_status = str(tx.get('status') or 'AUTHORIZED')[:16]
             w.payout_fee = Decimal(str(tx.get('fee') or 0))
             w.payout_receiver = str((tx.get('beneficiary') or {}).get('accountName') or '')[:100] or None
@@ -10930,16 +11034,18 @@ def _send_payout_now(w, via, bank=None, provider=None):
         db.session.rollback()
         msg = f'{paylib.PROVIDERS[via]}: {e}'
         log.warning('payout for withdrawal %s: %s', wid, msg)
-        changes = {'payout_error': msg[:255]}
-        if 'already used' in str(e):                 # a fresh reference next time
-            changes['payout_ref'] = None
+        if asked and not _payout_refused(e):         # the money may have left: stays 'sending' until it's found
+            Withdrawal.query.filter_by(id=wid).update(
+                {'payout_error': f'{paylib.PROVIDERS[via]} gave no clear answer. SafeNet is checking whether the money left.'})
+            db.session.commit()
+            return None
+        changes = {'payout_error': msg[:255], 'status': 'requested'}
+        if asked:                                    # refused: a fresh reference next time
+            changes.update(payout_ref=None, fee_charged=fee_before)
         Withdrawal.query.filter_by(id=wid).update(changes)
         db.session.commit()
         return msg
-    w.status, w.payout_error, w.payout_provider = 'sending', None, via
-    if current_user and getattr(current_user, 'is_authenticated', False) and current_user.is_superadmin:
-        w.processed_by_id = current_user.id
-    if done:
+    if done and w.status == 'sending':
         _finish_withdrawal(w, 'paid', reference=settled_ref[:64])
     db.session.commit()
     return None
@@ -10954,7 +11060,8 @@ def check_payout(wid):
     _refresh_withdrawal(w)
     db.session.commit()
     flash({'paid': 'The payout went through.', 'requested': f'The payout did not go through ({w.payout_error}).'}
-          .get(w.status, f'Still being sent (ClickPesa: {w.payout_status or "pending"}).'),
+          .get(w.status, 'No answer about it yet. SafeNet keeps checking by itself.' if w.payout_unclear else
+               f'Still being sent ({paylib.PROVIDERS.get(w.payout_provider or "clickpesa")}: {w.payout_status or "pending"}).'),
           'success' if w.status == 'paid' else 'warning')
     return redirect(url_for('platform_payouts'))
 

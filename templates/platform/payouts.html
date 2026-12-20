@@ -45,6 +45,7 @@
                                 <button name="action" value="reject" class="btn btn-sm btn-outline-danger" type="submit" onclick="return confirm('Reject this withdrawal? The amount goes back to their balance.');">Reject</button>
                             </form>
                             {% elif w.status == 'sending' %}
+                            {% if w.payout_unclear %}<small class="d-block text-danger mb-1"><i class="bi bi-hourglass-split"></i> {{ w.payout_error or 'Waiting for an answer.' }} Don't pay it another way meanwhile.</small>{% endif %}
                             <span class="badge bg-info text-dark">Sending via {{ provider_names.get(w.payout_provider or 'clickpesa') }}</span> <small class="text-muted">{{ w.payout_status }}{% if w.payout_receiver %} · to {{ w.payout_receiver }}{% endif %}</small>
                             <form method="POST" action="{{ url_for('check_payout', wid=w.id) }}" class="d-inline">
                                 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
