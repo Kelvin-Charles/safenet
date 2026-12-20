@@ -1,0 +1,7 @@
+{# Where a customer's SafeNet plan stands. #}
+{% macro state(b) %}{% if b.state == 'complimentary' %}<span class="badge bg-success">{{ _('Active') }}</span>
+{% elif b.state == 'active' %}<span class="badge bg-success">{{ _('Paid') }}</span> <small class="text-muted d-block">{{ _('until {date}', date=b.end|local('%d %b %Y')) }}</small>
+{% elif b.state == 'trial' %}<span class="badge bg-info text-dark">{{ _('Free trial') }}</span> <small class="text-muted d-block">{{ _('ends {date}', date=b.end|local('%d %b %Y')) if b.end else '' }}</small>
+{% elif b.state == 'grace' %}<span class="badge bg-warning text-dark">{{ _('Payment due') }}</span> <small class="text-muted d-block">{{ _('stops {date}', date=b.service_until|local('%d %b %Y')) }}</small>
+{% elif b.state == 'expired' %}<span class="badge bg-danger">{{ _('Expired') }}</span>
+{% else %}<span class="badge bg-secondary">{{ _('Suspended') }}</span>{% endif %}{% endmacro %}

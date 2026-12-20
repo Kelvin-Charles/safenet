@@ -4,7 +4,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from datetime import datetime
 from config import Config
-from models import WalletDeposit, Notification, PushDevice, DeletionRequest, Expense, SiteAddress, voucher_sites, Outage, OutageCredit, db, RuijieUsage, SmsCampaign, SmsContact, Offer, BillingPlan, SubscriptionPayment, SessionKick, Withdrawal, PlatformWithdrawal, VpnServer, Router, Admin, Plan, PlanAttribute, RadUser, RadCheck, RadReply, RadUserGroup, RadGroupCheck, RadGroupReply, RadAcct, Nas, RadPostAuth, Voucher, Package, Payment, Tenant, Gateway, Site, WifidogSession, PlatformSetting, SmsCharge, RateEvent, OmadaCounter
+from models import WalletDeposit, Notification, PushDevice, DeletionRequest, Expense, SiteAddress, voucher_sites, Outage, OutageCredit, db, RuijieUsage, SmsCampaign, SmsContact, Offer, BillingPlan, SubscriptionPayment, SessionKick, Withdrawal, PlatformWithdrawal, AgentWithdrawal, VpnServer, Router, Admin, Plan, PlanAttribute, RadUser, RadCheck, RadReply, RadUserGroup, RadGroupCheck, RadGroupReply, RadAcct, Nas, RadPostAuth, Voucher, Package, Payment, Tenant, Gateway, Site, WifidogSession, PlatformSetting, SmsCharge, RateEvent, OmadaCounter
 from forms import LoginForm, AdminForm, PlanForm, PlanAttributeForm, UserForm, NasForm, SearchForm, VoucherGenerateForm, PackageForm, SignupForm, EmailForm, ResetPasswordForm, TenantSettingsForm, TeamMemberForm, GatewayForm, PaymentSettingsForm, WithdrawalForm, PortalSettingsForm
 from flask_wtf.csrf import generate_csrf, validate_csrf
 from wtforms.validators import ValidationError
@@ -31,6 +31,7 @@ import ruijie
 import routeros
 import migrations
 import push
+import agents
 from mailer import send_mail
 from tenancy import (current_tenant, tenant_id, scoped, owned_or_404, tenant_usernames, role_required, superadmin_required,
                      tenant_sites, current_site, site_for_new_things)
@@ -187,9 +188,12 @@ def inject_globals():
 BILLING_ENDPOINTS = {'billing', 'billing_pay', 'billing_payment', 'billing_payment_status', 'logout', 'static'}
 
 
+app.before_request(agents.guard)          # first: an agent has no business, so the rules below are not for them
+
+
 @app.before_request
 def block_suspended_tenants():
-    if current_user.is_authenticated and not current_user.is_superadmin:
+    if current_user.is_authenticated and not current_user.is_superadmin and not current_user.is_agent:
         tenant = current_user.tenant
         if session.get('impersonator_id'):
             if request.endpoint in ('logout', 'stop_impersonating'):
@@ -337,13 +341,16 @@ def login():
             flash(tr('Too many failed attempts. Please wait 15 minutes, or reset your password.'), 'danger')
             return render_template('auth/login.html', form=form), 429
         admin = Admin.query.filter_by(username=form.username.data).first()
+        if admin is None and '@' in form.username.data:
+            admin = Admin.query.filter(func.lower(Admin.email) == form.username.data.strip().lower()).first()
         if admin and admin.check_password(form.password.data):
             if not admin.is_active:
                 flash(tr('Your account has been disabled.'), 'danger')
                 return redirect(url_for('login'))
             if not admin.email_verified_at:
                 return render_template('auth/verify_notice.html', email=admin.email, form=EmailForm(email=admin.email))
-            if not admin.is_superadmin and admin.tenant and admin.tenant.status == 'suspended':
+            if (admin.is_agent and agents.selling(admin.agent) is None) or (
+                    not admin.is_superadmin and admin.tenant and admin.tenant.status == 'suspended'):
                 flash(tr('This account is suspended. Please contact support.'), 'danger')
                 return redirect(url_for('login'))
             
@@ -377,9 +384,14 @@ def logout():
 @app.route('/')
 def landing():
     """Public home page of the SafeNet platform (pricing from Platform: Billing)."""
+    return landing_page(agents.visitor_agent())
+
+
+def landing_page(agent=None):
+    """The home page, with `agent`'s plan prices and contacts when someone came through their link."""
     plans = BillingPlan.query.filter_by(is_active=True).order_by(BillingPlan.sort_order, BillingPlan.price).all()
     home = Tenant.query.filter_by(slug=migrations.DEFAULT_TENANT_SLUG).first()
-    return render_template('landing.html', plans=plans, trial_days=Config.TRIAL_DAYS,
+    return render_template('landing.html', plans=plans, prices=agents.prices_for(plans, agent), agent=agent, trial_days=Config.TRIAL_DAYS,
                            networks=[n['name'] for n in payment_networks()],
                            support_phone=(home.support_phone if home else None) or Config.HOTSPOT_SUPPORT,
                            contact_email=Config.MAIL_USERNAME or Config.ADMIN_EMAIL,
@@ -8393,6 +8405,9 @@ def signup():
         abort(404)
     if current_user.is_authenticated:
         return redirect(url_for('dashboard'))
+    if agents.by_code(request.args.get('agent')):
+        session['agent_code'] = agents.by_code(request.args['agent']).code
+    agent = agents.visitor_agent()
     form = SignupForm()
     if form.validate_on_submit():
         email = form.email.data.strip().lower()
@@ -8405,7 +8420,7 @@ def signup():
         else:
             _rate_hit('signup', f'ip:{_client_ip()}')
             tenant = Tenant(name=form.business_name.data.strip(), slug=_unique_slug(form.business_name.data),
-                            status='trial', phone=(form.phone.data or '').strip() or None,
+                            status='trial', phone=(form.phone.data or '').strip() or None, agent_id=agent.id if agent else None,
                             trial_ends_at=datetime.utcnow() + timedelta(days=Config.TRIAL_DAYS))
             refresh_service_until(tenant)
             db.session.add(tenant)
@@ -8416,7 +8431,7 @@ def signup():
             db.session.commit()
             _send_verification(owner)
             return render_template('auth/verify_notice.html', email=email, form=EmailForm(email=email), new=True)
-    return render_template('auth/signup.html', form=form, trial_days=Config.TRIAL_DAYS)
+    return render_template('auth/signup.html', form=form, trial_days=Config.TRIAL_DAYS, agent=agent)
 
 
 @app.route('/verify/<token>')
@@ -10282,6 +10297,7 @@ def _platform_profit(pf=None):
     subs = SubscriptionPayment.query.filter(SubscriptionPayment.status == 'paid',
                                             SubscriptionPayment.method.in_(tuple(paylib.PROVIDERS) + ('balance',)),
                                             *_within(pf, func.coalesce(SubscriptionPayment.paid_at, SubscriptionPayment.created_at)))
+    agent_sent = AgentWithdrawal.query.filter(AgentWithdrawal.status.in_(('paid', 'sending')), *_within(pf, AgentWithdrawal.created_at))
     snippe_subs = total(subs.filter(SubscriptionPayment.method == 'snippe'),
                         SubscriptionPayment.amount - SubscriptionPayment.balance_amount + SubscriptionPayment.fee_amount)
     sent = Withdrawal.query.filter(Withdrawal.status.in_(('paid', 'sending')), *_within(pf, Withdrawal.created_at))
@@ -10293,9 +10309,11 @@ def _platform_profit(pf=None):
              subs=total(subs, SubscriptionPayment.amount + SubscriptionPayment.fee_amount),
              subs_fees=Decimal(math.ceil(snippe_subs * Decimal(str(Config.SNIPPE_FEE_PERCENT)) / 100)),
              # what the providers charged for payouts, less what businesses paid of it (taken from what they received)
-             payout_fees=total(sent, Withdrawal.payout_fee) - total(sent, Withdrawal.fee_charged),
+             payout_fees=total(sent, Withdrawal.payout_fee) - total(sent, Withdrawal.fee_charged)
+                         + total(agent_sent, AgentWithdrawal.payout_fee) - total(agent_sent, AgentWithdrawal.fee_charged),
+             agents=total(subs, SubscriptionPayment.agent_amount),        # the agents' profit inside subs: never SafeNet's
              taken=total(taken, PlatformWithdrawal.amount) + total(taken, PlatformWithdrawal.payout_fee))
-    p['earned'] = p['fees'] + p['sms'] + p['subs'] - p['subs_fees'] - p['payout_fees']
+    p['earned'] = p['fees'] + p['sms'] + p['subs'] - p['agents'] - p['subs_fees'] - p['payout_fees']
     p['available'] = p['earned'] - p['taken']
     return p
 
@@ -10488,7 +10506,7 @@ def platform_withdraw_confirm(pid):
 # Reconcile SafeNet's books with its Snippe account. The account is shared with other projects, so only transactions
 # whose reference is SafeNet's (kept in Snippe's metadata.order_reference) count.
 # ---------------------------------------------------------------------------
-SAFENET_REF = re.compile(r'^(SN|SB|DP)[0-9A-F]{12}$|^(WD|PW)\d+X[0-9A-F]{6}$')
+SAFENET_REF = re.compile(r'^(SN|SB|DP)[0-9A-F]{12}$|^(WD|PW|AG)\d+X[0-9A-F]{6}$')
 RECONCILE_PERIODS = (('7', 'Last 7 days', 7), ('30', 'Last 30 days', 30), ('90', 'Last 90 days', 90), ('all', 'All time', None))
 _reconcile_cache = {}
 
@@ -10579,8 +10597,9 @@ def _reconcile_snippe(days):
     deps = _by_reference(WalletDeposit, WalletDeposit.reference, {ref_of(x) for x in pays})
     wds = _by_reference(Withdrawal, Withdrawal.payout_ref, {ref_of(x) for x in outs})
     pws = _by_reference(PlatformWithdrawal, PlatformWithdrawal.payout_ref, {ref_of(x) for x in outs})
+    aws = _by_reference(AgentWithdrawal, AgentWithdrawal.payout_ref, {ref_of(x) for x in outs})
     zero = Decimal(0)
-    snp = dict(guest_n=0, guest=zero, sub_n=0, sub=zero, dep_n=0, dep=zero, fees=zero, net=zero, out_n=0, out=zero, out_fees=zero, out_total=zero, own_n=0, own_total=zero)
+    snp = dict(agent_n=0, agent_total=zero, guest_n=0, guest=zero, sub_n=0, sub=zero, dep_n=0, dep=zero, fees=zero, net=zero, out_n=0, out=zero, out_fees=zero, out_total=zero, own_n=0, own_total=zero)
     problems, cancelled = [], []
     problem = lambda what, ref, at_snippe, at_safenet, fix=None: problems.append(
         dict(what=what, ref=ref, snippe=at_snippe, safenet=at_safenet, fix=fix))
@@ -10626,6 +10645,18 @@ def _reconcile_snippe(days):
                     problem('Earnings payout sent by Snippe, not paid in SafeNet', ref, f'completed {amount:,.0f}', f'{pw.status} {pw.amount:,.0f}')
             elif pw.status in ('paid', 'sending'):
                 problem('Earnings payout paid in SafeNet, not at Snippe', ref, f'{status} {amount:,.0f}', f'{pw.status} {pw.amount:,.0f}')
+            continue
+        aw = aws.get(ref)
+        if aw:                                            # an agent's profit
+            if status in ('completed', 'pending'):
+                snp['agent_n'] += 1
+                snp['agent_total'] += _snippe_money(x, 'total') or amount + _snippe_money(x, 'fees')
+                if status == 'completed' and aw.status != 'paid':
+                    problem('Agent payout sent by Snippe, not paid in SafeNet', ref, f'completed {amount:,.0f}', f'{aw.status} {aw.sent_amount:,.0f}')
+                elif amount != aw.sent_amount:
+                    problem('Different payout amount', ref, f'{status} {amount:,.0f}', f'{aw.status} {aw.sent_amount:,.0f}')
+            elif aw.status in ('paid', 'sending'):
+                problem('Agent payout paid in SafeNet, not at Snippe', ref, f'{status} {amount:,.0f}', f'{aw.status} {aw.sent_amount:,.0f}')
             continue
         if not w or w.payout_provider != 'snippe':
             if SAFENET_REF.match(ref) and status in ('completed', 'pending') and not w:
@@ -10688,8 +10719,8 @@ def _reconcile_snippe(days):
     except snippe.SnippeError:
         account_balance = None
     return dict(snippe=snp, ours=ours, problems=problems, cancelled=cancelled, cancelled_by=_cancelled_summary(cancelled), complete=pays_complete and outs_complete,
-                in_snippe=snp['net'] - snp['out_total'] - snp['own_total'], account_balance=account_balance,
-                owed=sum((tenant_balance(t.id)[0] for t in Tenant.query.all()), zero) if not days else None,
+                in_snippe=snp['net'] - snp['out_total'] - snp['own_total'] - snp['agent_total'], account_balance=account_balance,
+                owed=sum((tenant_balance(t.id)[0] for t in Tenant.query.all()), zero) + agents.total_owed() if not days else None,
                 at=datetime.utcnow())
 
 
@@ -11356,6 +11387,7 @@ def _fulfil_subscription(sp):
         send_sms_async(sp.phone, f'SafeNet: we received {sp.currency} {sp.amount:,.0f}'
                                  f'{f" ({sp.balance_amount:,.0f} from your balance)" if sp.balance_amount else ""}. '
                                  f'Your service is paid until {sp.period_end:%d %b %Y}. Ref {sp.reference}. Asante!', sp.reference)
+    agents.tell_profit(sp)
 
 
 def _refresh_subscription(reference, force=False):
@@ -11406,7 +11438,8 @@ def billing():
     sms_due = _unbilled_sms(tenant.id)
     plans = BillingPlan.query.filter_by(is_active=True).order_by(BillingPlan.sort_order, BillingPlan.price).all()
     history = SubscriptionPayment.query.filter_by(tenant_id=tenant.id).order_by(SubscriptionPayment.id.desc()).limit(24).all()
-    return render_template('billing.html', plans=plans, history=history, months=BILLING_MONTHS,
+    agent = agents.selling(tenant.agent)
+    return render_template('billing.html', plans=plans, prices=agents.prices_for(plans + [tenant.billing_plan], agent), agent=agent, history=history, months=BILLING_MONTHS,
                            can_pay=current_user.has_role('owner'), grace=Config.BILLING_GRACE_DAYS,
                            payments_ready=paylib.is_ready(_platform_account()), state=billing_state(tenant),
                            default_phone=tenant.phone or '', sms_due=sms_due, sms_price=Config.SMS_PRICE,
@@ -11433,7 +11466,9 @@ def billing_pay():
     account = _platform_account()
     tenant = Tenant.query.filter_by(id=tenant.id).with_for_update().populate_existing().one()      # one payment at a time spends the balance
     sms_count, sms_amount, sms_ids = _unbilled_sms(tenant.id)
-    total = plan.amount_for(months) + sms_amount
+    agent = agents.selling(tenant.agent)
+    price = agents.prices_for([plan], agent)[plan.id]            # the agent's price, if an agent brought this business
+    total = price.amount_for(months) + sms_amount
     # the business's SafeNet Pay balance first, then a PIN prompt for what's left (never less than the provider takes)
     from_balance = Decimal(0)
     if request.form.get('use_balance'):
@@ -11452,6 +11487,7 @@ def billing_pay():
             flash(problem, 'danger')
             return redirect(url_for('billing'))
     sp = SubscriptionPayment(tenant_id=tenant.id, billing_plan_id=plan.id, plan_name=plan.name, months=months,
+                             agent_id=agent.id if agent else None, agent_amount=price.profit_for(months),
                              amount=total, sms_amount=sms_amount, balance_amount=from_balance, fee_amount=fee, currency=plan.currency,
                              phone=phone or _normalize_tz_phone(tenant.phone or ''), method=account.provider if pushed > 0 else 'balance',
                              reference='SB' + secrets.token_hex(6).upper(), created_by_id=current_user.id)
@@ -11728,7 +11764,7 @@ def platform_billing():
     payments = SubscriptionPayment.query.order_by(SubscriptionPayment.id.desc()).limit(100).all()
     month_start = datetime.utcnow().replace(day=1, hour=0, minute=0, second=0, microsecond=0)
     paid = SubscriptionPayment.query.filter_by(status='paid')
-    total = lambda q: Decimal(str(q.with_entities(func.coalesce(func.sum(SubscriptionPayment.amount), 0)).scalar()))
+    total = lambda q: Decimal(str(q.with_entities(func.coalesce(func.sum(SubscriptionPayment.amount - SubscriptionPayment.agent_amount), 0)).scalar()))
     return render_template('platform/billing.html', plans=plans, payments=payments,
                            revenue_month=total(paid.filter(SubscriptionPayment.paid_at >= month_start)),
                            revenue_all=total(paid), payments_ready=paylib.is_ready(_platform_account()),
@@ -12026,7 +12062,8 @@ def snippe_webhook():
                                                  WalletDeposit.provider_id.is_(None)).first()
     payout = None if payment or sub or deposit else Withdrawal.query.filter_by(payout_provider='snippe', payout_id=ref).first()
     own = None if payment or sub or deposit or payout else PlatformWithdrawal.query.filter_by(payout_id=ref).first()
-    if payment is None and sub is None and deposit is None and payout is None and own is None:
+    for_agent = None if payment or sub or deposit or payout or own else AgentWithdrawal.query.filter_by(payout_id=ref).first()
+    if payment is None and sub is None and deposit is None and payout is None and own is None and for_agent is None:
         return jsonify(received=True)
     account = _payment_account(payment) if payment else _platform_account('snippe')
     if not snippe.verify_webhook(raw, request.headers.get('X-Webhook-Timestamp'), request.headers.get('X-Webhook-Signature'),
@@ -12057,6 +12094,9 @@ def snippe_webhook():
             _refresh_deposit(deposit.reference, force=True)
         elif own:
             _refresh_platform_withdrawal(PlatformWithdrawal.query.filter_by(id=own.id).with_for_update().populate_existing().first())
+            db.session.commit()
+        elif for_agent:
+            agents.refresh_withdrawal(AgentWithdrawal.query.filter_by(id=for_agent.id).with_for_update().populate_existing().first())
             db.session.commit()
         else:
             w = Withdrawal.query.filter_by(id=payout.id).with_for_update().populate_existing().first()
@@ -12327,6 +12367,7 @@ def seed_users(path, update_password, plan, tenant_slug):
 # The mobile app's API (mobile_api.py)
 import mobile_api  # noqa: E402
 mobile_api.init(app, sys.modules[__name__])
+agents.init(app, sys.modules[__name__])
 
 
 # Background jobs in the web server's workers (not in scripts, tests or `flask` commands)

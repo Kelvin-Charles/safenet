@@ -59,7 +59,7 @@
                     {% for t in tenants %}
                     {% set owner = owners.get(t.id) %}
                     <tr>
-                        <td><strong>{{ t.name }}</strong><small class="text-muted d-block">{{ t.slug }} · since {{ t.created_at|local('%Y-%m-%d') }}{% if t.phone %} · {{ t.phone }}{% endif %}</small></td>
+                        <td><strong>{{ t.name }}</strong><small class="text-muted d-block">{{ t.slug }} · since {{ t.created_at|local('%Y-%m-%d') }}{% if t.phone %} · {{ t.phone }}{% endif %}</small>{% if t.agent %}<a class="badge bg-light text-dark border text-decoration-none" href="{{ url_for('agents.platform_agent', aid=t.agent_id) }}"><i class="bi bi-person-badge"></i> {{ t.agent.name }}</a>{% endif %}</td>
                         <td>{% if owner %}{{ owner.username }}<small class="text-muted d-block">{{ owner.email }}{% if not owner.email_verified_at %} · <span class="text-warning">unverified</span>{% endif %}</small>{% else %}<span class="text-muted">–</span>{% endif %}</td>
                         <td>
                             {% set b = billing_of(t) %}

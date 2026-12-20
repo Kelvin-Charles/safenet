@@ -1,0 +1,69 @@
+{% extends "base.html" %}
+
+{% block title %}{{ _('My profit') }} - {{ app_name }}{% endblock %}
+{% block page_title %}{{ _('My profit') }}{% endblock %}
+
+{% macro tzs(v) %}{{ '{:,.0f}'.format(v) }}{% endmacro %}
+
+{% block content %}
+<form method="GET" class="d-flex flex-wrap gap-2 align-items-end mb-3">{% include "_period.html" %}</form>
+<div class="row">
+    <div class="col-md-4 col-6 mb-3"><div class="stat-card"><div class="stat-value text-success">{{ tzs(balance) }}</div><div class="stat-label">{{ _('TZS you can withdraw') }}<small class="d-block">{{ _('right now') }}</small></div></div></div>
+    <div class="col-md-4 col-6 mb-3"><div class="stat-card"><div class="stat-value">{{ tzs(within) }}</div><div class="stat-label">{{ _('TZS profit') }}<small class="d-block">{{ pf.title }}</small></div></div></div>
+    <div class="col-md-4 mb-3"><div class="stat-card"><div class="stat-value">{{ tzs(out) }}</div><div class="stat-label">{{ _('TZS withdrawn / pending') }}<small class="d-block">{{ _('All time') }}</small></div></div></div>
+</div>
+<div class="row">
+    <div class="col-lg-4">
+        <div class="card mb-3">
+            <div class="card-header"><i class="bi bi-cash-coin"></i> {{ _('Withdraw') }}</div>
+            <div class="card-body">
+                {% if most >= least %}
+                <form method="POST" action="{{ url_for('agents.withdraw') }}" autocomplete="off">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                    <label class="form-label" for="amount">{{ _('Amount') }} (TZS)</label>
+                    <input id="amount" name="amount" type="number" inputmode="numeric" min="{{ least }}" max="{{ most }}" class="form-control" required>
+                    <small class="text-muted">{{ _('From {least} to {most}.', least=tzs(least), most=tzs(most)) }}{% if fee %} {{ _('The payout fee of {fee} is taken from your balance on top.', fee=tzs(fee)) }}{% endif %}</small>
+                    <p class="mt-2 mb-2"><i class="bi bi-phone"></i> {{ _('Sent to') }} <strong>{{ agent.local_phone }}</strong><small class="text-muted d-block">{{ _('To change this number, call SafeNet.') }}</small></p>
+                    <label class="form-label" for="pw">{{ _('Your password') }}</label>
+                    <input id="pw" name="password" type="password" class="form-control" autocomplete="current-password" required>
+                    <button class="btn btn-primary mt-3" type="submit"><i class="bi bi-send"></i> {{ _('Withdraw') }}</button>
+                </form>
+                {% else %}
+                <p class="text-muted mb-0">{{ _('You can withdraw once your balance is at least {amount}.', amount=tzs(least + fee)) }}</p>
+                {% endif %}
+            </div>
+        </div>
+    </div>
+    <div class="col-lg-8">
+        <div class="card mb-3">
+            <div class="card-header"><i class="bi bi-graph-up-arrow"></i> {{ _('Profit from each payment') }}</div>
+            <div class="card-body">
+                {% if payments %}
+                <div class="table-responsive"><table class="table table-sm align-middle mb-0">
+                    <thead><tr><th>{{ _('Date') }}</th><th>{{ _('Business') }}</th><th>{{ _('Plan') }}</th><th class="text-end">{{ _('Paid') }}</th><th class="text-end">{{ _('Your profit') }}</th></tr></thead>
+                    <tbody>{% for p in payments %}
+                    <tr><td class="text-nowrap"><small>{{ (p.paid_at or p.created_at)|local('%d %b %Y') }}</small></td><td>{{ p.tenant.name }}</td>
+                        <td>{{ p.plan_name or '-' }} <small class="text-muted">× {{ p.months }}</small></td>
+                        <td class="text-end">{{ tzs(p.amount - p.sms_amount) }}</td><td class="text-end text-success fw-semibold">{{ tzs(p.agent_amount) }}</td></tr>
+                    {% endfor %}</tbody></table></div>
+                {% else %}<p class="text-muted mb-0">{{ _('No profit yet. It is added here when a customer pays for a plan you priced above SafeNet.') }}</p>{% endif %}
+            </div>
+        </div>
+        {% if withdrawals %}
+        <div class="card">
+            <div class="card-header"><i class="bi bi-clock-history"></i> {{ _('Withdrawals') }}</div>
+            <div class="card-body"><div class="table-responsive"><table class="table table-sm align-middle mb-0">
+                <thead><tr><th>{{ _('Date') }}</th><th class="text-end">{{ _('Amount') }}</th><th>{{ _('Sent to') }}</th><th>{{ _('Status') }}</th></tr></thead>
+                <tbody>{% for w in withdrawals %}
+                <tr><td class="text-nowrap"><small>{{ w.created_at|local('%d %b %Y %H:%M') }}</small></td>
+                    <td class="text-end">{{ tzs(w.sent_amount) }}{% if w.fee_charged %}<small class="text-muted d-block">{{ _('+ {fee} fee', fee=tzs(w.fee_charged)) }}</small>{% endif %}</td>
+                    <td>{{ w.phone }}</td>
+                    <td>{% if w.status == 'paid' %}<span class="badge bg-success">{{ _('Sent') }}</span> <small class="text-muted">{{ w.reference or '' }}</small>
+                        {% elif w.status == 'rejected' %}<span class="badge bg-danger">{{ _('Not approved') }}</span> <small class="text-muted">{{ w.note or '' }}</small>
+                        {% else %}<span class="badge bg-warning text-dark">{{ _('Pending') }}</span>{% endif %}</td></tr>
+                {% endfor %}</tbody></table></div></div>
+        </div>
+        {% endif %}
+    </div>
+</div>
+{% endblock %}

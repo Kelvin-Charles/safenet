@@ -71,7 +71,7 @@ def _user_from_token(req):
     except (BadSignature, SignatureExpired):
         return None
     admin = db.session.get(Admin, data.get('u')) if isinstance(data, dict) else None
-    if admin is None or not admin.is_active or data.get('k') != _key(admin):
+    if admin is None or not admin.is_active or data.get('k') != _key(admin) or admin.is_agent:
         return None
     if not admin.is_superadmin and admin.tenant and admin.tenant.status == 'suspended':
         return None
@@ -167,6 +167,8 @@ def login():
                        unverified=True, email=admin.email), 403
     if not admin.is_superadmin and admin.tenant and admin.tenant.status == 'suspended':
         return _err(tr('This account is suspended. Please contact support.'), 403)
+    if admin.is_agent:
+        return _err(tr('Agent accounts work on the website. Log in at {host}.', host=A.Config.PUBLIC_URL.split('://', 1)[-1]), 403)
     if admin.tenant is None:
         return _err(tr('This account has no business. Open a business on the web first.'), 403)
     admin.last_login = datetime.utcnow()

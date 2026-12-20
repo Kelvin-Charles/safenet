@@ -5,7 +5,7 @@
 
 {% block content %}
 <div class="row mb-3">
-    <div class="col-md-4 mb-3"><div class="stat-card"><div class="stat-value">{{ '{:,.0f}'.format(revenue_month) }}</div><div class="stat-label">TZS subscriptions this month</div></div></div>
+    <div class="col-md-4 mb-3"><div class="stat-card"><div class="stat-value">{{ '{:,.0f}'.format(revenue_month) }}</div><div class="stat-label">TZS subscriptions this month (without agents' profit)</div></div></div>
     <div class="col-md-4 mb-3"><div class="stat-card"><div class="stat-value text-success">{{ '{:,.0f}'.format(revenue_all) }}</div><div class="stat-label">TZS subscriptions all time</div></div></div>
     <div class="col-md-4 mb-3"><div class="stat-card"><div class="stat-value">{{ plans|selectattr('is_active')|list|length }}</div><div class="stat-label">Plans on sale {% if not payments_ready %}<span class="text-danger">(ClickPesa not set up)</span>{% endif %}</div></div></div>
 </div>
@@ -162,7 +162,7 @@
                         <td><small>{{ p.created_at|local('%Y-%m-%d %H:%M') }}</small><small class="d-block text-muted font-monospace">{{ p.reference }}</small></td>
                         <td>{{ p.tenant.name }}<small class="d-block text-muted">{{ p.phone or ('manual' if p.method == 'manual') }}</small></td>
                         <td>{{ p.plan_name or '-' }} × {{ p.months }}</td>
-                        <td>{{ p.currency }} {{ '{:,.0f}'.format(p.amount) }}</td>
+                        <td>{{ p.currency }} {{ '{:,.0f}'.format(p.amount) }}{% if p.agent_amount %}<small class="d-block text-muted">{{ '{:,.0f}'.format(p.agent_amount) }} of it is {{ p.agent.name if p.agent else 'the agent' }}'s</small>{% endif %}</td>
                         <td><small>{{ p.period_end|local('%d %b %Y') if p.period_end else '-' }}</small></td>
                         <td>{% if p.status == 'paid' %}<span class="badge bg-success">Paid</span>{% elif p.status == 'pending' %}<span class="badge bg-warning text-dark">Pending</span>{% else %}<span class="badge bg-danger">{{ p.status|capitalize }}</span><small class="d-block text-muted">{{ p.message or '' }}</small>{% endif %}</td>
                     </tr>

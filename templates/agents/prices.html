@@ -1,0 +1,66 @@
+{% extends "base.html" %}
+
+{% block title %}{{ _('My prices') }} - {{ app_name }}{% endblock %}
+{% block page_title %}{{ _('My prices') }}{% endblock %}
+
+{% block content %}
+<div class="card">
+    <div class="card-header"><i class="bi bi-tags"></i> {{ _('What your customers pay') }}</div>
+    <div class="card-body">
+        <p class="text-muted">{{ _("Write your own price for each plan. What a customer pays above SafeNet's price is your profit, every time they pay.") }}</p>
+        {% if plans %}
+        <form method="POST" novalidate id="prices">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            {% for p in plans %}
+            {% set row, t = rows.get(p.id), typed.get(p.id) %}
+            {% set month = t[0] if t else ('%.0f'|format(row.price) if row else '') %}
+            {% set year = t[1] if t else ('%.0f'|format(row.price_yearly) if row and row.price_yearly is not none else '') %}
+            <div class="border rounded p-3 mb-3" data-plan data-month="{{ '%.0f'|format(p.price) }}" data-year="{{ '%.0f'|format(p.amount_for(12)) }}">
+                <div class="d-flex flex-wrap justify-content-between gap-2 mb-2">
+                    <div><strong>{{ p.name }}</strong>{% if p.description %}<small class="text-muted d-block">{{ p.description }}</small>{% endif %}</div>
+                    <div class="text-end small text-muted">{{ _("SafeNet's price") }}<strong class="d-block text-dark">{{ p.currency }} {{ '{:,.0f}'.format(p.price) }}{{ _('/mo') }} · {{ '{:,.0f}'.format(p.amount_for(12)) }}{{ _('/year') }}</strong></div>
+                </div>
+                <div class="row g-2">
+                    <div class="col-sm-6">
+                        <label class="form-label small mb-1" for="m{{ p.id }}">{{ _('Your price per month') }}</label>
+                        <input id="m{{ p.id }}" name="price_{{ p.id }}" inputmode="numeric" class="form-control {{ 'is-invalid' if errors.get(p.id) }}" value="{{ month }}" placeholder="{{ '%.0f'|format(p.price) }}" data-m>
+                        <small class="text-success fw-semibold" data-mp></small>
+                    </div>
+                    <div class="col-sm-6">
+                        <label class="form-label small mb-1" for="y{{ p.id }}">{{ _('Your price per year (optional)') }}</label>
+                        <input id="y{{ p.id }}" name="yearly_{{ p.id }}" inputmode="numeric" class="form-control" value="{{ year }}" placeholder="{{ _('automatic') }}" data-y>
+                        <small class="text-success fw-semibold" data-yp></small>
+                    </div>
+                </div>
+                {% if errors.get(p.id) %}<div class="text-danger small mt-2">{{ errors[p.id] }}</div>
+                {% elif row and row.price < p.price %}<div class="text-danger small mt-2">{{ _("SafeNet's price is now higher than yours, so customers pay SafeNet's price. Set a new price.") }}</div>{% endif %}
+            </div>
+            {% endfor %}
+            <button class="btn btn-primary" type="submit"><i class="bi bi-check2"></i> {{ _('Save prices') }}</button>
+            <p class="small text-muted mt-3 mb-0">{{ _("Leave a price empty to sell at SafeNet's price. Without a yearly price, a year costs SafeNet's yearly price plus 12 times your monthly profit.") }}
+                {{ _('New prices apply from the next payment, also for customers you already have, so tell them before you raise a price.') }}</p>
+        </form>
+        <script>
+        (function () {
+            var say = {{ _('Your profit: {amount}', amount='#')|tojson }}, low = {{ _("Below SafeNet's price")|tojson }};
+            var num = function (v) { v = v.replace(/[,\s]/g, ''); return v === '' ? null : /^\d+$/.test(v) ? +v : NaN; };
+            var show = function (el, profit) {
+                el.textContent = isNaN(profit) ? '' : profit < 0 ? low : say.replace('#', 'TZS ' + profit.toLocaleString('en-US'));
+                el.className = 'fw-semibold ' + (profit < 0 ? 'text-danger' : profit > 0 ? 'text-success' : 'text-muted');
+            };
+            document.querySelectorAll('[data-plan]').forEach(function (box) {
+                var m = box.querySelector('[data-m]'), y = box.querySelector('[data-y]'), base = +box.dataset.month, year = +box.dataset.year;
+                function calc() {
+                    var month = num(m.value), full = num(y.value), profit = month === null ? 0 : month - base;
+                    show(box.querySelector('[data-mp]'), profit);
+                    show(box.querySelector('[data-yp]'), full === null ? 12 * Math.max(profit, 0) : full - year);
+                    y.placeholder = isNaN(profit) ? '' : (year + 12 * Math.max(profit, 0)).toLocaleString('en-US');
+                }
+                m.addEventListener('input', calc); y.addEventListener('input', calc); calc();
+            });
+        })();
+        </script>
+        {% else %}<p class="text-muted mb-0">{{ _('No plans are available yet. Please contact SafeNet.') }}</p>{% endif %}
+    </div>
+</div>
+{% endblock %}

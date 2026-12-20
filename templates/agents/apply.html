@@ -1,0 +1,44 @@
+{% extends "base.html" %}
+{% from "agents/_input.html" import input %}
+
+{% block title %}{{ _('Become a SafeNet agent') }} - {{ app_name }}{% endblock %}
+{% block page_title %}{{ _('Become a SafeNet agent') }}{% endblock %}
+
+{% block content %}
+<div class="row justify-content-center"><div class="col-md-8 col-lg-6">
+<div class="card shadow-lg border-0"><div class="card-body p-4 p-sm-5">
+    <div class="text-center mb-4">
+        <a href="{{ url_for('landing') }}"><img src="{{ url_for('static', filename='img/safenet-logo.png') }}" alt="SafeNet" style="width: 150px; height: auto;" class="mb-2"></a>
+        <h3 class="fw-bold">{{ _('Become a SafeNet agent') }}</h3>
+    </div>
+    {% if sent %}
+    <div class="alert alert-success mb-0"><i class="bi bi-check-circle-fill"></i> {{ _('Thank you. We got your application and will contact you. When it is approved you get an email to choose your password.') }}</div>
+    {% else %}
+    <p>{{ _('Bring businesses to SafeNet, sell the plans at your own price, and keep the difference every time they pay.') }}</p>
+    <ul class="text-muted small">
+        <li>{{ _('You get your own link with your prices.') }}</li>
+        <li>{{ _('You register customers and help them set up.') }}</li>
+        <li>{{ _('Your profit is sent to your mobile money.') }}</li>
+    </ul>
+    <form method="POST" novalidate>
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        {{ input(f, errors, 'name', _('Your name or company'), maxlength=100) }}
+        {{ input(f, errors, 'phone', _('Mobile money number'), help=_('Your customers see it, and your profit is sent to it.'), type='tel', placeholder='07XX XXX XXX') }}
+        {{ input(f, errors, 'email', _('Email'), type='email', maxlength=120) }}
+        {{ input(f, errors, 'place', _('Town or area'), required=False, maxlength=120) }}
+        <div class="mb-3"><label class="form-label" for="f_about">{{ _('What do you do now? (optional)') }}</label>
+            <textarea id="f_about" name="about" class="form-control" rows="2" maxlength="500" placeholder="{{ _('e.g. I install Wi-Fi for shops and hostels') }}">{{ f.about }}</textarea></div>
+        <div class="form-check mb-4"><input type="checkbox" class="form-check-input {{ 'is-invalid' if errors.accept }}" id="f_accept" name="accept" value="1" {{ 'checked' if request.form.get('accept') }}>
+            <label class="form-check-label" for="f_accept">{{ _('I accept the terms of service') }}</label></div>
+        <div class="d-grid"><button class="btn btn-primary btn-lg" type="submit">{{ _('Send application') }}</button></div>
+    </form>
+    <p class="text-center mt-3 mb-0 small">{{ _('Already have an account?') }} <a href="{{ url_for('login') }}">{{ _('Log in') }}</a></p>
+    {% endif %}
+    <form method="POST" action="{{ url_for('set_language') }}" class="text-center mt-3 mb-0 small">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="next" value="{{ request.path }}">
+        <i class="bi bi-translate text-muted"></i>
+        <button type="submit" name="lang" value="{{ 'en' if lang == 'sw' else 'sw' }}" class="btn btn-link btn-sm p-0 align-baseline">{{ 'English' if lang == 'sw' else 'Kiswahili' }}</button>
+    </form>
+</div></div>
+</div></div>
+{% endblock %}

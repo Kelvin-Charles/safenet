@@ -21,6 +21,7 @@
                     <tr><td>SafeNet's fee on guest payments</td><td class="text-end">{{ tzs(within.fees) }}</td></tr>
                     <tr><td>SMS charged to businesses' balances</td><td class="text-end">{{ tzs(within.sms) }}</td></tr>
                     <tr><td>Subscriptions paid online <small class="text-muted">(with the mobile-money fee businesses pay on top)</small></td><td class="text-end">{{ tzs(within.subs) }}</td></tr>
+                    {% if within.agents %}<tr><td>Agents' profit in those subscriptions <small class="text-muted">(theirs: <a href="{{ url_for('agents.platform') }}">Platform: Agents</a>)</small></td><td class="text-end text-danger">−{{ tzs(within.agents) }}</td></tr>{% endif %}
                     <tr><td>Snippe's fee on subscriptions (estimated)</td><td class="text-end text-danger">−{{ tzs(within.subs_fees) }}</td></tr>
                     <tr><td>Payout fees SafeNet bore <small class="text-muted">(older payouts; businesses now pay it from what they receive)</small></td><td class="text-end text-danger">−{{ tzs(within.payout_fees) }}</td></tr>
                     <tr class="table-light"><td><strong>Earned</strong></td><td class="text-end"><strong>{{ tzs(within.earned) }}</strong></td></tr>

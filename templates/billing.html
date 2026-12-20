@@ -24,7 +24,8 @@
                 {% else %}
                 <p><span class="badge bg-danger">{{ _('Suspended') }}</span> {{ _('Please contact SafeNet.') }}</p>
                 {% endif %}
-                {% if state.plan %}<p class="small text-muted mb-0">{{ _('Plan: {name} · {price} / month', name=state.plan.name, price=state.plan.currency ~ ' ' ~ '{:,.0f}'.format(state.plan.price)) }}</p>{% endif %}
+                {% if state.plan %}<p class="small text-muted mb-0">{{ _('Plan: {name} · {price} / month', name=state.plan.name, price=state.plan.currency ~ ' ' ~ '{:,.0f}'.format(prices[state.plan.id].monthly)) }}</p>{% endif %}
+                {% if agent %}<p class="small text-muted mb-0"><i class="bi bi-person-badge"></i> {{ _('Your SafeNet agent: {name}', name=agent.name) }} · <a href="tel:{{ agent.local_phone }}">{{ agent.local_phone }}</a></p>{% endif %}
             </div>
         </div>
 
@@ -47,8 +48,8 @@
                         <input type="radio" name="plan_id" value="{{ p.id }}" class="form-check-input mt-1" {{ 'checked' if (state.plan and state.plan.id == p.id) or (not state.plan and loop.first) }} required>
                         <span class="flex-grow-1"><strong>{{ p.name }}</strong>{% if p.description %}<small class="d-block text-muted">{{ p.description }}</small>{% endif %}
                             <small class="d-block text-muted">{{ _('Unlimited customers') if p.max_customers is none else _('{n} customers', n='{:,}'.format(p.max_customers)) }} · {{ _('{n} routers', n=_('unlimited') if p.max_routers is none else p.max_routers) }} · {{ _('{n} site', n=p.max_sites) if p.max_sites == 1 else _('{n} sites', n=_('unlimited') if p.max_sites is none else p.max_sites) }} · {{ _('{n} staff', n=_('unlimited') if p.max_staff is none else p.max_staff) }}</small></span>
-                        <span class="fw-bold text-end">{{ p.currency }} {{ '{:,.0f}'.format(p.price) }}<small class="text-muted fw-normal">{{ _('/mo') }}</small>
-                            {% if p.price_yearly is not none %}<small class="d-block text-muted fw-normal">{{ _('or {price} / year', price='{:,.0f}'.format(p.price_yearly)) }}</small>{% endif %}</span>
+                        <span class="fw-bold text-end">{{ p.currency }} {{ '{:,.0f}'.format(prices[p.id].monthly) }}<small class="text-muted fw-normal">{{ _('/mo') }}</small>
+                            {% if prices[p.id].yearly is not none %}<small class="d-block text-muted fw-normal">{{ _('or {price} / year', price='{:,.0f}'.format(prices[p.id].yearly)) }}</small>{% endif %}</span>
                     </label>
                     {% endfor %}
                     <div class="row g-2 mt-1">

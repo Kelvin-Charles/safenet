@@ -256,6 +256,7 @@
         <div class="logo">
             <a href="{{ url_for('dashboard') }}" class="brand-link"><span class="brand-tile"><img src="{{ url_for('static', filename='img/safenet-mark.png') }}" alt=""></span> SafeNet</a>
             {% if tenant %}<div style="font-size: .8rem; font-weight: 400; opacity: .8; margin-top: .25rem;">{{ tenant.name }}</div>{% endif %}
+            {% if current_user.is_agent %}<div style="font-size: .8rem; font-weight: 400; opacity: .8; margin-top: .25rem;">{{ _('Agent') }}: {{ current_user.agent.name }}</div>{% endif %}
         </div>
         {% macro link(endpoints, url, icon, label) %}
             <a class="nav-link {% if request.endpoint in endpoints %}active{% endif %}" href="{{ url }}"><i class="bi {{ icon }}"></i> {{ label }}</a>
@@ -264,6 +265,12 @@
         {% set partner = current_user.is_viewer %}
         {% set site_partner = partner and current_user.site_id %}
         <nav class="nav flex-column mt-3">
+            {% if current_user.is_agent %}
+            {{ link(['agents.home'], url_for('agents.home'), 'bi-people', _('My customers')) }}
+            {{ link(['agents.new_customer'], url_for('agents.new_customer'), 'bi-person-plus', _('Register a customer')) }}
+            {{ link(['agents.prices'], url_for('agents.prices'), 'bi-tags', _('My prices')) }}
+            {{ link(['agents.earnings'], url_for('agents.earnings'), 'bi-wallet2', _('My profit')) }}
+            {% else %}
             {{ link(['dashboard'], url_for('dashboard'), 'bi-speedometer2', _('Dashboard')) }}
             {% if not site_partner %}{{ link(['sites_page'], url_for('sites_page'), 'bi-geo-alt', _('Sites')) }}{% endif %}
             {{ link(['live'], url_for('live'), 'bi-broadcast', _('Live')) }}
@@ -298,6 +305,7 @@
             {% endif %}
             {% if current_user.is_superadmin %}
             {{ link(['platform_tenants'], url_for('platform_tenants'), 'bi-buildings', 'Platform: Tenants') }}
+            {{ link(['agents.platform', 'agents.platform_agent'], url_for('agents.platform'), 'bi-person-badge', 'Platform: Agents') }}
             {{ link(['platform_payouts'], url_for('platform_payouts'), 'bi-cash-coin', 'Platform: Payouts') }}
             {{ link(['platform_earnings', 'platform_withdraw_confirm'], url_for('platform_earnings'), 'bi-piggy-bank', 'Platform: Earnings') }}
             {{ link(['platform_reconcile'], url_for('platform_reconcile'), 'bi-journal-check', 'Platform: Reconcile') }}
@@ -306,6 +314,7 @@
             {{ link(['platform_app'], url_for('platform_app'), 'bi-android2', 'Platform: Android app') }}
             {{ link(['platform_notifications'], url_for('platform_notifications'), 'bi-bell', 'Platform: Notifications') }}
             {{ link(['platform_deletions'], url_for('platform_deletions'), 'bi-person-x', 'Platform: Deletions') }}
+            {% endif %}
             {% endif %}
             <a class="nav-link" href="{{ url_for('docs') }}" target="_blank" rel="noopener"><i class="bi bi-journal-text"></i> {{ _('Setup guides') }}</a>
             <hr style="border-color: #2E3B76; opacity: 1; margin: 1rem 0;">

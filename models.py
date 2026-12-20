@@ -23,6 +23,8 @@ class Tenant(db.Model):
     currency = db.Column(db.String(3), nullable=False, default='TZS')
     terms = db.Column(db.Text)
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
+    agent_id = db.Column(db.Integer, db.ForeignKey('agents.id', ondelete='SET NULL'), index=True)   # who brought it: their plan prices apply
+    agent = db.relationship('Agent', backref='tenants')
     # Package sales: 'platform' = paid into the platform's ClickPesa, tenant withdraws
     # its balance; 'own' = paid straight into the tenant's ClickPesa account.
     payment_mode = db.Column(db.String(16), nullable=False, default='platform')
@@ -223,15 +225,24 @@ class Admin(UserMixin, db.Model):
     tenant_id = db.Column(db.Integer, db.ForeignKey('tenants.id'), index=True)
     site_id = db.Column(db.Integer, db.ForeignKey('sites.id', ondelete='SET NULL'))   # viewer limited to one site
     language = db.Column(db.String(2), nullable=False, default='en', server_default='en')   # dashboard: en, sw
-    role = db.Column(db.String(16), nullable=False, default='owner')
+    role = db.Column(db.String(16), nullable=False, default='owner')     # one of ROLES, or 'agent' (no business: agents.py)
+    agent_id = db.Column(db.Integer, db.ForeignKey('agents.id', ondelete='SET NULL'), index=True)
     is_superadmin = db.Column(db.Boolean, nullable=False, default=False)  # platform operator
     email_verified_at = db.Column(db.DateTime)
     push_off = db.Column(db.String(255), nullable=False, default='', server_default='')   # alert kinds turned off: "sale,daily"
 
     tenant = db.relationship('Tenant')
+    agent = db.relationship('Agent', backref='logins')
 
     def has_role(self, role):
+        if self.is_agent:
+            return False                 # an agent has no business, so no role in one
         return self.is_superadmin or ROLES.index(self.role or 'staff') >= ROLES.index(role)
+
+    @property
+    def is_agent(self):
+        """Sells SafeNet to businesses with its own prices; sees only the agent pages (agents.py)."""
+        return not self.is_superadmin and self.role == 'agent'
 
     @property
     def is_viewer(self):
@@ -953,6 +964,10 @@ class SubscriptionPayment(db.Model):
     balance_amount = db.Column(db.Numeric(10, 2), nullable=False, default=0, server_default='0')  # paid from its SafeNet Pay balance
     fee_amount = db.Column(db.Numeric(10, 2), nullable=False, default=0, server_default='0')  # mobile-money fee, on top (the business pays it)
 
+    agent_id = db.Column(db.Integer, db.ForeignKey('agents.id', ondelete='SET NULL'), index=True)
+    agent_amount = db.Column(db.Numeric(10, 2), nullable=False, default=0, server_default='0')   # the agent's profit, inside amount
+    agent = db.relationship('Agent')
+
     @property
     def pushed(self):
         """What is asked by mobile money: the amount less what the business's balance paid, plus the provider's fee."""
@@ -963,6 +978,75 @@ class SubscriptionPayment(db.Model):
 
     def __repr__(self):
         return f'<SubscriptionPayment {self.reference} {self.status}>'
+
+
+class Agent(db.Model):
+    """Someone who brings businesses to SafeNet through their own link (/a/<code>) and sells the plans at their own
+    prices. What a business pays above SafeNet's price is the agent's profit. Their login is an Admin with role 'agent'."""
+    __tablename__ = 'agents'
+
+    id = db.Column(db.Integer, primary_key=True)
+    name = db.Column(db.String(100), nullable=False)
+    code = db.Column(db.String(32), unique=True, nullable=False, index=True)
+    email = db.Column(db.String(120), nullable=False)
+    phone = db.Column(db.String(16), nullable=False)            # 255...: shown to customers, and where the profit is paid
+    place = db.Column(db.String(120))                           # town or area
+    about = db.Column(db.String(500))                           # from the application
+    note = db.Column(db.String(255))                            # the platform team's
+    status = db.Column(db.String(12), nullable=False, default='pending', index=True)   # pending, active, suspended, rejected
+    created_at = db.Column(db.DateTime, default=datetime.utcnow)
+    approved_at = db.Column(db.DateTime)
+
+    prices = db.relationship('AgentPrice', backref='agent', cascade='all, delete-orphan')
+
+    @property
+    def local_phone(self):
+        return '0' + self.phone[3:] if self.phone and self.phone.startswith('255') else self.phone
+
+    def __repr__(self):
+        return f'<Agent {self.code} {self.status}>'
+
+
+class AgentPrice(db.Model):
+    """What one agent's customers pay for a SafeNet plan (no row: SafeNet's own price)."""
+    __tablename__ = 'agent_prices'
+    __table_args__ = (db.UniqueConstraint('agent_id', 'billing_plan_id', name='uq_agent_price'),)
+
+    id = db.Column(db.Integer, primary_key=True)
+    agent_id = db.Column(db.Integer, db.ForeignKey('agents.id', ondelete='CASCADE'), nullable=False, index=True)
+    billing_plan_id = db.Column(db.Integer, db.ForeignKey('billing_plans.id', ondelete='CASCADE'), nullable=False, index=True)
+    price = db.Column(db.Numeric(10, 2), nullable=False)        # per 30 days
+    price_yearly = db.Column(db.Numeric(10, 2))                 # NULL: SafeNet's yearly price + 12 x the monthly profit
+    updated_at = db.Column(db.DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+
+class AgentWithdrawal(db.Model):
+    """An agent taking out profit, to their registered phone. The platform admin sends it (Platform: Agents)."""
+    __tablename__ = 'agent_withdrawals'
+
+    id = db.Column(db.Integer, primary_key=True)
+    agent_id = db.Column(db.Integer, db.ForeignKey('agents.id', ondelete='CASCADE'), nullable=False, index=True)
+    amount = db.Column(db.Numeric(10, 2), nullable=False)       # what comes off the balance: what is sent + fee_charged
+    fee_charged = db.Column(db.Numeric(10, 2), nullable=False, default=0, server_default='0')
+    phone = db.Column(db.String(16), nullable=False)
+    status = db.Column(db.String(16), nullable=False, default='requested', index=True)   # requested, sending, paid, rejected
+    payout_ref = db.Column(db.String(20), index=True)           # ours: Snippe's idempotency key
+    payout_id = db.Column(db.String(64), index=True)
+    payout_status = db.Column(db.String(16))
+    payout_fee = db.Column(db.Numeric(10, 2))                   # what Snippe charged SafeNet
+    payout_error = db.Column(db.String(255))
+    reference = db.Column(db.String(64))                        # of a payment made by hand
+    note = db.Column(db.String(255))                            # why it was rejected
+    created_at = db.Column(db.DateTime, default=datetime.utcnow)
+    processed_at = db.Column(db.DateTime)
+    processed_by_id = db.Column(db.Integer, db.ForeignKey('admins.id', ondelete='SET NULL'))
+
+    agent = db.relationship('Agent')
+    processed_by = db.relationship('Admin')
+
+    @property
+    def sent_amount(self):
+        return self.amount - (self.fee_charged or 0)
 
 
 class WalletDeposit(db.Model):

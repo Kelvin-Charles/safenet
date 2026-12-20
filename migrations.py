@@ -91,6 +91,13 @@ def run():
     # Columns of tables that are read during the upgrade come first: never use
     # ORM queries on a table before all of its model's columns exist.
     # Payments in both modes (phase 3)
+    # Agents (their tables are new: db.create_all makes them)
+    _add_column('admins', 'agent_id', 'INTEGER NULL')
+    _add_column('tenants', 'agent_id', 'INTEGER NULL')
+    _add_column('subscription_payments', 'agent_id', 'INTEGER NULL')
+    _add_column('subscription_payments', 'agent_amount', 'NUMERIC(10, 2) NOT NULL DEFAULT 0')
+    for table in ('admins', 'tenants', 'subscription_payments'):
+        _add_index(table, f'ix_{table}_agent_id', 'agent_id')
     _add_column('tenants', 'payment_mode', "VARCHAR(16) NOT NULL DEFAULT 'platform'")
     _add_column('tenants', 'clickpesa_client_id', 'VARCHAR(64) NULL')
     _add_column('tenants', 'clickpesa_api_key_enc', 'TEXT NULL')

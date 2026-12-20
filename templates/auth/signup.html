@@ -12,6 +12,7 @@
                     <img src="{{ url_for('static', filename='img/safenet-logo.png') }}" alt="SafeNet" style="width: 150px; height: auto;" class="mb-2">
                     <h3 class="fw-bold">{{ _('Start your Wi-Fi business') }}</h3>
                     <p class="text-muted">{{ _('{n}-day free trial. Sell vouchers and packages, and manage your users and routers.', n=trial_days) }}</p>
+                    {% if agent %}<p class="small mb-0"><span class="badge bg-light text-dark border"><i class="bi bi-person-badge"></i> {{ _('Your SafeNet agent: {name}', name=agent.name) }} · {{ agent.local_phone }}</span></p>{% endif %}
                 </div>
                 <form method="POST" novalidate>
                     {{ form.hidden_tag() }}

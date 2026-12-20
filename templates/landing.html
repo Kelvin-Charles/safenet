@@ -1,3 +1,4 @@
+{% set signup_url = url_for('signup', agent=agent.code) if agent else url_for('signup') %}
 <!DOCTYPE html>
 <html lang="en">
 <head>
@@ -169,6 +170,10 @@
             .works-with small { flex-basis: 100%; text-align: center; }
             .works-with span { font-size: 16px; }
         }
+        .agent-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin-top: 18px; padding: 12px 18px; border-radius: 14px; background: #DCE3F5; color: #051D60; font-size: 14px; }
+        .agent-bar .do { display: flex; gap: 16px; margin-left: auto; }
+        .agent-bar a { color: #051D60; font-weight: 600; white-space: nowrap; }
+        @media (max-width: 640px) { .agent-bar .do { margin-left: 0; } }
     </style>
     <script>/* the viewer's timezone, so times are shown in their local time */(function(){try{var z=Intl.DateTimeFormat().resolvedOptions().timeZone;if(z&&!/^[A-Za-z][\w+\-\/]*$/.test(z))z='';if(z&&document.cookie.split('; ').indexOf('sn_tz='+z)<0){document.cookie='sn_tz='+z+';path=/;max-age=31536000;samesite=lax'+(location.protocol==='https:'?';secure':'');}}catch(e){}})();</script>
 </head>
@@ -190,7 +195,7 @@
             <a href="{{ url_for('dashboard') }}" class="btn btn-light btn-sm">Dashboard</a>
             {% else %}
             <a href="{{ url_for('login') }}" class="login">Log in</a>
-            {% if signup_enabled %}<a href="{{ url_for('signup') }}" class="btn btn-light btn-sm">Sign up</a>{% endif %}
+            {% if signup_enabled %}<a href="{{ signup_url }}" class="btn btn-light btn-sm">Sign up</a>{% endif %}
             {% endif %}
             <button class="menu-btn" aria-label="Menu" onclick="document.getElementById('top').classList.toggle('open')"><i class="bi bi-list"></i></button>
         </div>
@@ -198,12 +203,18 @@
 </header>
 
 <main>
+    {% if agent %}
+    <div class="wrap"><div class="agent-bar"><i class="bi bi-person-badge"></i>
+        <span>Your SafeNet agent: <strong>{{ agent.name }}</strong>{% if agent.place %}, {{ agent.place }}{% endif %}. Call for help with setting up.</span>
+        <span class="do"><a href="tel:{{ agent.local_phone }}"><i class="bi bi-telephone"></i> {{ agent.local_phone }}</a><a href="https://wa.me/{{ agent.phone }}" rel="noopener"><i class="bi bi-whatsapp"></i> WhatsApp</a></span>
+    </div></div>
+    {% endif %}
     <section class="wrap hero">
         <div>
             <h1>The Smart Way to Sell Wi-Fi to Your Customers</h1>
             <p>SafeNet gives cafés, hostels, shops and internet providers a branded login page, vouchers and mobile-money packages, and a live view of every guest. It works with MikroTik, TP-Link Omada, Ubiquiti UniFi, Ruijie and Reyee, Grandstream, Cambium, OpenWrt and <a href="#equipment">more</a>.</p>
             <div class="cta">
-                {% if signup_enabled %}<a href="{{ url_for('signup') }}" class="btn btn-dark">Get started</a>{% endif %}
+                {% if signup_enabled %}<a href="{{ signup_url }}" class="btn btn-dark">Get started</a>{% endif %}
                 <a href="#pricing" class="btn btn-light">See pricing</a>
             </div>
             <div class="note"><i class="bi bi-check2"></i> {{ trial_days }}-day free trial &nbsp; <i class="bi bi-check2"></i> No card needed &nbsp; <i class="bi bi-check2"></i> No contract</div>
@@ -320,7 +331,7 @@
                 <li><strong>Start selling</strong><span>Print vouchers for the counter and let guests buy packages with mobile money. Money goes to your own ClickPesa or Snippe account, or SafeNet collects it for you.</span></li>
             </ol>
             <div class="cta" style="display:flex; gap:22px; flex-wrap:wrap">
-                {% if signup_enabled %}<a href="{{ url_for('signup') }}" class="btn btn-dark btn-sm">Join now</a>{% endif %}
+                {% if signup_enabled %}<a href="{{ signup_url }}" class="btn btn-dark btn-sm">Join now</a>{% endif %}
                 <a href="#faq" class="btn btn-light btn-sm">Learn more</a>
             </div>
         </div>
@@ -373,8 +384,8 @@
                             <th class="{{ 'hl' if loop.index0 == hl }}">
                                 {% if loop.index0 == hl and plans|length > 1 %}<span class="tag">Popular</span><br>{% endif %}
                                 {{ p.name }}
-                                <span class="price">{{ p.currency }} {{ '{:,.0f}'.format(p.price) }}<small> / month</small></span>
-                                {% if p.price_yearly is not none %}<small style="font-size: 12px; opacity: .75">or {{ '{:,.0f}'.format(p.price_yearly) }} billed yearly</small>{% endif %}
+                                <span class="price">{{ p.currency }} {{ '{:,.0f}'.format(prices[p.id].monthly) }}<small> / month</small></span>
+                                {% if prices[p.id].yearly is not none %}<small style="font-size: 12px; opacity: .75">or {{ '{:,.0f}'.format(prices[p.id].yearly) }} billed yearly</small>{% endif %}
                             </th>
                             {% endfor %}
                         </tr>
@@ -396,7 +407,7 @@
                             <td></td>
                             {% for p in plans %}
                             <td class="{{ 'hl' if loop.index0 == hl }}">
-                                {% if signup_enabled %}<a href="{{ url_for('signup') }}" class="btn btn-sm {{ 'btn-light' if loop.index0 == hl else 'btn-dark' }}">Start free trial</a>{% endif %}
+                                {% if signup_enabled %}<a href="{{ signup_url }}" class="btn btn-sm {{ 'btn-light' if loop.index0 == hl else 'btn-dark' }}">Start free trial</a>{% endif %}
                             </td>
                             {% endfor %}
                         </tr>
@@ -407,7 +418,7 @@
             <div class="empty-plans">
                 <h3 style="font-size: 20px; margin-bottom: 8px">Start with a free trial</h3>
                 <p style="color: var(--muted); font-size: 14px; margin: 0 0 20px">Use every feature free for {{ trial_days }} days. Ask us about plans for your business.</p>
-                {% if signup_enabled %}<a href="{{ url_for('signup') }}" class="btn btn-dark">Create free account</a>{% endif %}
+                {% if signup_enabled %}<a href="{{ signup_url }}" class="btn btn-dark">Create free account</a>{% endif %}
             </div>
             {% endif %}
         </div>
@@ -465,7 +476,7 @@
             <h2>Start Selling Wi-Fi Today</h2>
             <p>Create your account in two minutes and try every feature free for {{ trial_days }} days.</p>
             <div class="cta">
-                {% if signup_enabled %}<a href="{{ url_for('signup') }}" class="btn btn-dark">Create free account <i class="bi bi-arrow-up-right"></i></a>{% endif %}
+                {% if signup_enabled %}<a href="{{ signup_url }}" class="btn btn-dark">Create free account <i class="bi bi-arrow-up-right"></i></a>{% endif %}
                 <a href="{{ url_for('login') }}" class="btn btn-light">Log in</a>
             </div>
         </section>
@@ -485,7 +496,7 @@
             </div>
             <div>
                 <h4>Account</h4>
-                <ul><li><a href="{{ url_for('login') }}">Log in</a></li>{% if signup_enabled %}<li><a href="{{ url_for('signup') }}">Sign up</a></li>{% endif %}<li><a href="{{ url_for('forgot_password') }}">Forgot password</a></li></ul>
+                <ul><li><a href="{{ url_for('login') }}">Log in</a></li>{% if signup_enabled %}<li><a href="{{ signup_url }}">Sign up</a></li>{% endif %}<li><a href="{{ url_for('forgot_password') }}">Forgot password</a></li><li><a href="{{ url_for('agents.apply') }}">Become an agent</a></li></ul>
             </div>
             <div>
                 <h4>Get in touch</h4>

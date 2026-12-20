@@ -1,0 +1,75 @@
+{% extends "base.html" %}
+{% from "_copy.html" import copy with context %}
+{% from "agents/_state.html" import state with context %}
+
+{% block title %}{{ agent.name }} - {{ app_name }}{% endblock %}
+{% block page_title %}Platform: Agent {{ agent.name }}{% endblock %}
+
+{% macro tzs(v) %}{{ '{:,.0f}'.format(v) }}{% endmacro %}
+
+{% block content %}
+<p><a href="{{ url_for('agents.platform') }}"><i class="bi bi-arrow-left"></i> All agents</a></p>
+<div class="row">
+    <div class="col-md-4 mb-3"><div class="stat-card"><div class="stat-value text-warning">{{ tzs(money[0]) }}</div><div class="stat-label">Balance you owe them (TZS)</div></div></div>
+    <div class="col-md-4 col-6 mb-3"><div class="stat-card"><div class="stat-value">{{ tzs(money[1]) }}</div><div class="stat-label">Earned so far</div></div></div>
+    <div class="col-md-4 col-6 mb-3"><div class="stat-card"><div class="stat-value">{{ rows|length }}</div><div class="stat-label">Businesses</div></div></div>
+</div>
+<div class="row">
+    <div class="col-lg-5">
+        <div class="card mb-3">
+            <div class="card-header d-flex justify-content-between"><span><i class="bi bi-person-badge"></i> Details</span>
+                <span class="badge {{ {'active': 'bg-success', 'pending': 'bg-warning text-dark'}.get(agent.status, 'bg-danger') }}">{{ agent.status|capitalize }}</span></div>
+            <div class="card-body">
+                <form method="POST" autocomplete="off">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                    <div class="mb-2"><label class="form-label small mb-1">Name</label><input name="name" class="form-control" value="{{ agent.name }}" required></div>
+                    <div class="mb-2"><label class="form-label small mb-1">Phone (their profit goes here)</label><input name="phone" class="form-control" value="{{ agent.local_phone }}" required></div>
+                    <div class="mb-2"><label class="form-label small mb-1">Email</label><input name="email" type="email" class="form-control" value="{{ agent.email }}" required></div>
+                    <div class="mb-2"><label class="form-label small mb-1">Link name: /a/…</label><input name="code" class="form-control" value="{{ agent.code }}" required><small class="text-muted">Changing it breaks links they already shared.</small></div>
+                    <div class="mb-2"><label class="form-label small mb-1">Town</label><input name="place" class="form-control" value="{{ agent.place or '' }}"></div>
+                    <div class="mb-3"><label class="form-label small mb-1">Your note</label><input name="note" class="form-control" value="{{ agent.note or '' }}"></div>
+                    <button class="btn btn-primary" name="action" value="save" type="submit">Save</button>
+                    {% if agent.status == 'active' %}<button class="btn btn-outline-danger" name="action" value="suspend" formnovalidate onclick="return confirm('Suspend this agent? They cannot log in, and their customers go back to your own prices.')">Suspend</button>
+                    {% elif agent.status == 'suspended' %}<button class="btn btn-outline-success" name="action" value="activate" formnovalidate>Activate again</button>
+                    {% else %}<button class="btn btn-success" name="action" value="approve" formnovalidate>Approve</button>{% endif %}
+                </form>
+                {% if agent.about %}<p class="small text-muted mt-3 mb-0">They wrote: {{ agent.about }}</p>{% endif %}
+            </div>
+        </div>
+        {% if login %}
+        <div class="card mb-3"><div class="card-header"><i class="bi bi-key"></i> Login</div><div class="card-body small">
+            <p class="mb-2">Username <strong>{{ login.username }}</strong>{{ copy(login.username) }} · {{ 'last login ' ~ (login.last_login|local('%d %b %Y %H:%M')) if login.last_login else 'never logged in' }}</p>
+            <p class="mb-2">Link for customers: <a href="{{ agent_link }}" target="_blank" rel="noopener">{{ agent_link }}</a>{{ copy(agent_link) }}</p>
+            {% if welcome_link %}
+            <p class="mb-2">They have not chosen a password yet. You can send them this link yourself (only to them: it opens their account): {{ copy(welcome_link) }}</p>
+            <form method="POST"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="btn btn-sm btn-outline-primary" name="action" value="invite">Email the link again</button></form>
+            {% endif %}
+        </div></div>
+        {% endif %}
+        <div class="card mb-3"><div class="card-header"><i class="bi bi-tags"></i> Their prices</div><div class="card-body">
+            <table class="table table-sm mb-0"><thead><tr><th>Plan</th><th class="text-end">Yours</th><th class="text-end">Theirs</th><th class="text-end">Profit / month</th></tr></thead>
+            <tbody>{% for p in plans %}<tr><td>{{ p.name }}</td><td class="text-end">{{ tzs(p.price) }}</td><td class="text-end">{{ tzs(prices[p.id].monthly) }}</td><td class="text-end">{{ tzs(prices[p.id].profit_for(1)) }}</td></tr>{% endfor %}</tbody></table>
+        </div></div>
+    </div>
+    <div class="col-lg-7">
+        <div class="card mb-3"><div class="card-header"><i class="bi bi-buildings"></i> Businesses</div><div class="card-body">
+            {% if rows %}<div class="table-responsive"><table class="table table-sm align-middle">
+                <thead><tr><th>Business</th><th>Status</th><th class="text-end">Agent earned</th><th></th></tr></thead>
+                <tbody>{% for r in rows %}<tr><td>{{ r.t.name }}<small class="text-muted d-block">{{ r.t.phone or '' }}{% if r.t.billing_plan %} · {{ r.t.billing_plan.name }}{% endif %}</small></td><td>{{ state(r.b) }}</td><td class="text-end">{{ tzs(r.earned) }}</td>
+                    <td class="text-end"><form method="POST"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="tenant_id" value="{{ r.t.id }}">
+                        <button class="btn btn-sm btn-outline-secondary" name="action" value="release" onclick="return confirm('Take this business away from the agent? It goes back to your own prices.')">Remove</button></form></td></tr>{% endfor %}</tbody></table></div>
+            {% else %}<p class="text-muted">None yet.</p>{% endif %}
+            {% if agent.status == 'active' and free %}
+            <form method="POST" class="d-flex gap-2"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <select name="tenant_id" class="form-select form-select-sm" required><option value="">Give them an existing business…</option>{% for t in free %}<option value="{{ t.id }}">{{ t.name }}</option>{% endfor %}</select>
+                <button class="btn btn-sm btn-outline-primary text-nowrap" name="action" value="assign" onclick="return confirm('The business will pay this agent\'s prices from its next payment. Continue?')">Add</button></form>{% endif %}
+        </div></div>
+        <div class="card"><div class="card-header"><i class="bi bi-graph-up-arrow"></i> Profit from each payment</div><div class="card-body">
+            {% if payments %}<div class="table-responsive"><table class="table table-sm align-middle mb-0">
+                <thead><tr><th>Date</th><th>Business</th><th>Plan</th><th class="text-end">Paid</th><th class="text-end">Agent</th><th class="text-end">SafeNet</th></tr></thead>
+                <tbody>{% for p in payments %}<tr><td><small>{{ (p.paid_at or p.created_at)|local('%d %b %Y') }}</small></td><td>{{ p.tenant.name }}</td><td>{{ p.plan_name }} × {{ p.months }}</td><td class="text-end">{{ tzs(p.amount) }}</td><td class="text-end">{{ tzs(p.agent_amount) }}</td><td class="text-end">{{ tzs(p.amount - p.agent_amount) }}</td></tr>{% endfor %}</tbody></table></div>
+            {% else %}<p class="text-muted mb-0">Nothing yet.</p>{% endif %}
+        </div></div>
+    </div>
+</div>
+{% endblock %}

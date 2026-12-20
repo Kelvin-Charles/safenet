@@ -28,7 +28,7 @@
 <div class="row mb-3">
     <div class="col-md-4 mb-3"><div class="stat-card"><div class="stat-value">{{ tzs(report.in_snippe) }}</div><div class="stat-label">SafeNet's money added at Snippe ({{ 'all time' if period == 'all' else 'this period' }}): received after Snippe's fees, less payouts and their fees</div></div></div>
     {% if report.owed is not none %}
-    <div class="col-md-4 mb-3"><div class="stat-card"><div class="stat-value text-warning">{{ tzs(report.owed) }}</div><div class="stat-label">Owed to businesses (their balances, not yet withdrawn)</div></div></div>
+    <div class="col-md-4 mb-3"><div class="stat-card"><div class="stat-value text-warning">{{ tzs(report.owed) }}</div><div class="stat-label">Owed to businesses and agents (their balances, not yet withdrawn)</div></div></div>
     <div class="col-md-4 mb-3"><div class="stat-card"><div class="stat-value {{ 'text-success' if report.in_snippe >= report.owed else 'text-danger' }}">{{ tzs(report.in_snippe - report.owed) }}</div><div class="stat-label">SafeNet's own share at Snippe (fees and subscriptions you can keep)</div></div></div>
     {% elif report.account_balance is not none %}
     <div class="col-md-4 mb-3"><div class="stat-card"><div class="stat-value">{{ tzs(report.account_balance) }}</div><div class="stat-label">Whole Snippe account balance today (all projects)</div></div></div>
@@ -67,6 +67,7 @@
                         <td class="text-end">{{ diff(s.out, o.out) }}</td></tr>
                     <tr><td>Payout fees</td><td class="text-end">{{ tzs(s.out_fees) }}</td><td class="text-end">{{ tzs(o.out_fees) }}</td><td class="text-end">{{ diff(s.out_fees, o.out_fees) }}</td></tr>
                     {% if s.own_n %}<tr><td>SafeNet's earnings taken out <small class="text-muted d-block">Platform: Earnings, with fees</small></td><td class="text-end">{{ tzs(s.own_total) }} <small class="text-muted d-block">{{ s.own_n }}</small></td><td></td><td></td></tr>{% endif %}
+                    {% if s.agent_n %}<tr><td>Agents' profit sent <small class="text-muted d-block">Platform: Agents, with fees</small></td><td class="text-end">{{ tzs(s.agent_total) }} <small class="text-muted d-block">{{ s.agent_n }}</small></td><td></td><td></td></tr>{% endif %}
                     <tr class="table-light"><td><strong>SafeNet's money added at Snippe</strong></td><td class="text-end"><strong>{{ tzs(report.in_snippe) }}</strong></td><td></td><td></td></tr>
                 </tbody>
             </table>

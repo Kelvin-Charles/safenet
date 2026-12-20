@@ -1,0 +1,8 @@
+{% macro input(f, errors, name, label, help=None, required=True) %}
+<div class="mb-3">
+    <label class="form-label" for="f_{{ name }}">{{ label }}</label>
+    <input id="f_{{ name }}" name="{{ name }}" value="{{ f.get(name, '') }}" class="form-control {{ 'is-invalid' if errors.get(name) }}" {{ 'required' if required }} {{ kwargs|xmlattr }}>
+    {% if errors.get(name) %}<div class="invalid-feedback">{{ errors[name] }}</div>{% endif %}
+    {% if help %}<small class="form-text text-muted">{{ help }}</small>{% endif %}
+</div>
+{% endmacro %}

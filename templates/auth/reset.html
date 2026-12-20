@@ -8,7 +8,11 @@
     <div class="col-md-5">
         <div class="card shadow-lg border-0">
             <div class="card-body p-5">
-                <h3 class="fw-bold mb-3">{{ _('Choose a new password') }}</h3>
+                {% if welcome %}
+                <h3 class="fw-bold mb-2">{{ _('Welcome to SafeNet') }}</h3>
+                <p class="text-muted">{{ _('Your username is') }} <strong>{{ welcome.username }}</strong>. {{ _('Choose a password to open your account.') }}</p>
+                <p class="small text-muted">{{ _('By continuing you accept the terms of service.') }} <a href="{{ url_for('privacy') }}">{{ _('Privacy policy') }}</a></p>
+                {% else %}<h3 class="fw-bold mb-3">{{ _('Choose a new password') }}</h3>{% endif %}
                 <form method="POST" novalidate>
                     {{ form.hidden_tag() }}
                     {{ field(form.password) }}

@@ -1,0 +1,64 @@
+{% extends "base.html" %}
+{% from "_copy.html" import copy with context %}
+{% from "agents/_state.html" import state with context %}
+
+{% block title %}{{ _('My customers') }} - {{ app_name }}{% endblock %}
+{% block page_title %}{{ _('My customers') }}{% endblock %}
+
+{% block content %}
+{% if not priced %}
+<div class="alert alert-info d-flex flex-wrap justify-content-between align-items-center gap-2">
+    <span><i class="bi bi-tags"></i> {{ _("Set your prices first: until then your customers pay SafeNet's own prices and you earn nothing.") }}</span>
+    <a href="{{ url_for('agents.prices') }}" class="btn btn-sm btn-primary">{{ _('Set my prices') }}</a>
+</div>
+{% endif %}
+<div class="row">
+    <div class="col-md-3 col-6 mb-3"><a href="{{ url_for('agents.earnings') }}" class="text-decoration-none"><div class="stat-card"><div class="stat-value text-success">{{ '{:,.0f}'.format(balance) }}</div><div class="stat-label">{{ _('TZS you can withdraw') }}</div></div></a></div>
+    <div class="col-md-3 col-6 mb-3"><div class="stat-card"><div class="stat-value">{{ '{:,.0f}'.format(month) }}</div><div class="stat-label">{{ _('TZS profit this month') }}</div></div></div>
+    <div class="col-md-3 col-6 mb-3"><div class="stat-card"><div class="stat-value">{{ rows|length }}</div><div class="stat-label">{{ _('Customers ({n} paying)', n=paying) }}</div></div></div>
+    <div class="col-md-3 col-6 mb-3"><div class="stat-card"><div class="stat-value {{ 'text-warning' if soon }}">{{ soon }}</div><div class="stat-label">{{ _('To call: ending soon or payment due') }}</div></div></div>
+</div>
+
+<div class="card mb-3">
+    <div class="card-header"><i class="bi bi-link-45deg"></i> {{ _('Your link') }}</div>
+    <div class="card-body">
+        <div class="input-group mb-2" style="max-width: 560px">
+            <input class="form-control font-monospace" id="agentLink" value="{{ agent_link }}" readonly onclick="this.select()" aria-label="{{ _('Your link') }}">
+            <button class="btn btn-primary" type="button" data-copy="{{ agent_link }}"><i class="bi bi-copy"></i> {{ _('Copy') }}</button>
+            <a class="btn btn-outline-success" target="_blank" rel="noopener" href="https://wa.me/?text={{ (_('Sell Wi-Fi with SafeNet. See the prices and start free here:') ~ ' ' ~ agent_link)|urlencode }}"><i class="bi bi-whatsapp"></i><span class="d-none d-sm-inline"> WhatsApp</span></a>
+        </div>
+        <p class="small text-muted mb-0">{{ _('People who open it see your prices and your phone number. Every business that signs up through it becomes your customer.') }} <a href="{{ agent_link }}" target="_blank" rel="noopener">{{ _('See the page') }}</a></p>
+    </div>
+</div>
+
+<div class="card">
+    <div class="card-header d-flex justify-content-between align-items-center"><span><i class="bi bi-people"></i> {{ _('My customers') }}</span>
+        <a href="{{ url_for('agents.new_customer') }}" class="btn btn-sm btn-primary"><i class="bi bi-person-plus"></i> {{ _('Register a customer') }}</a></div>
+    <div class="card-body">
+        {% if rows %}
+        <div class="table-responsive">
+            <table class="table align-middle mb-0">
+                <thead><tr><th>{{ _('Business') }}</th><th>{{ _('Phone') }}</th><th>{{ _('SafeNet plan') }}</th><th>{{ _('Status') }}</th><th class="text-end">{{ _('Your profit') }}</th></tr></thead>
+                <tbody>
+                {% for r in rows %}
+                <tr {% if r.soon %}class="table-warning"{% endif %}>
+                    <td><strong>{{ r.t.name }}</strong><small class="text-muted d-block">{{ _('since {date}', date=r.t.created_at|local('%d %b %Y')) }}{% if r.owner %} · {{ r.owner.username }}{% endif %}</small>
+                        {% if r.owner and not r.owner.email_verified_at %}<form method="POST" action="{{ url_for('agents.resend_link', tid=r.t.id) }}" class="d-inline keep">
+                            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                            <small class="text-danger">{{ _('Has not opened the account yet.') }}</small>
+                            <button class="btn btn-link btn-sm p-0 align-baseline" type="submit">{{ _('Send the link again') }}</button></form>{% endif %}</td>
+                    <td class="text-nowrap">{% if r.t.phone %}<a href="tel:{{ r.t.phone }}">{{ r.t.phone }}</a>{{ copy(r.t.phone) }}{% else %}-{% endif %}</td>
+                    <td>{% if r.price %}{{ r.t.billing_plan.name }}<small class="text-muted d-block">{{ '{:,.0f}'.format(r.price.monthly) }} {{ _('/mo') }}</small>{% else %}<span class="text-muted">{{ _('none yet') }}</span>{% endif %}</td>
+                    <td>{{ state(r.b) }}</td>
+                    <td class="text-end">{{ '{:,.0f}'.format(r.earned) }}</td>
+                </tr>
+                {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        {% else %}
+        <p class="text-muted mb-2">{{ _('No customers yet. Share your link, or register a business yourself: it starts with a {n}-day free trial.', n=trial_days) }}</p>
+        {% endif %}
+    </div>
+</div>
+{% endblock %}
