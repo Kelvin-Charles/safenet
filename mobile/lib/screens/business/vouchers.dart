@@ -15,6 +15,14 @@ import 'voucher_print.dart';
 import '../../ui/kit.dart';
 import '../../ui/phone_bits.dart';
 
+/// Make vouchers, then show them (to share or print). True when some were made.
+Future<bool> makeVouchers(BuildContext context) async {
+  final made = await showSnSheet<List>(context: context, isScrollControlled: true, builder: (_) => const _MakeSheet());
+  if (made == null || !context.mounted) return false;
+  _showMade(context, made);
+  return true;
+}
+
 class VouchersScreen extends StatefulWidget {
   const VouchersScreen({super.key});
 
@@ -74,11 +82,7 @@ class _VouchersScreenState extends State<VouchersScreen> {
   }
 
   Future<void> make() async {
-    final made = await showSnSheet<List>(context: context, isScrollControlled: true, builder: (_) => const _MakeSheet());
-    if (made != null && mounted) {
-      load(reset: true);
-      _showMade(context, made);
-    }
+    if (await makeVouchers(context) && mounted) load(reset: true);
   }
 
   @override

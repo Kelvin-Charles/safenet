@@ -1,12 +1,15 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../../../core/format.dart';
 import '../../../core/session.dart';
 import '../../../core/strings.dart';
 import '../../../ui/form_bits.dart';
 import '../../../ui/widgets.dart';
-import '../web_page.dart';
+import 'portal.dart';
+import '../../../ui/page_bits.dart';
 import '../../../ui/kit.dart';
+import '../../../ui/theme.dart';
 
 /// Business settings: names, support phone, guest terms, hotspot sharing, and the owner's alerts.
 class SettingsScreen extends StatefulWidget {
@@ -64,6 +67,30 @@ class _SettingsScreenState extends State<SettingsScreen> {
     }
   }
 
+  Future<void> changePhone(Map x) async {
+    final c = TextEditingController(text: localPhone(x['phone'] as String?));
+    final phone = await showSnDialog<String>(
+      context: context,
+      builder: (b) => SnDialog(
+        title: Text(S.t('Business phone')),
+        content: Column(mainAxisSize: MainAxisSize.min, children: [
+          SnField(controller: c, autofocus: true, keyboardType: TextInputType.phone, decoration: InputDecoration(hintText: '07XX XXX XXX', prefixIcon: const Icon(Icons.phone_outlined))),
+          const SizedBox(height: 10),
+          Text(S.t('Withdrawal codes go to this number, so SafeNet checks a change before it takes effect.'), style: TextStyle(color: Sn.muted(b), fontSize: 13, height: 1.4)),
+        ]),
+        actions: [
+          SnButton(variant: SnVariant.secondary, size: SnSize.medium, onPressed: () => Navigator.pop(b), child: Text(S.t('Cancel'))),
+          SnButton(size: SnSize.medium, onPressed: () => Navigator.pop(b, c.text.trim()), child: Text(S.t('Save'))),
+        ],
+      ),
+    );
+    if (phone == null || phone.isEmpty || !mounted) return;
+    final r = await attempt(context, () => context.read<Session>().api.post('/api/m/settings', {'phone': phone}));
+    if (r == null || !mounted) return;
+    setState(() => d = {...?d, 'phone': r['phone'], 'phone_pending': r['phone_pending']});
+    toast(context, r['phone_pending'] != null ? S.t('SafeNet will check the new number first.') : S.t('Saved'));
+  }
+
   @override
   Widget build(BuildContext context) {
     final x = d;
@@ -82,8 +109,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   leading: const Icon(Icons.phone_outlined),
                   title: Text(S.t('Business phone')),
                   subtitle: Text([x['phone'] ?? '—', if (x['phone_pending'] != null) S.t('change to {p} waiting for SafeNet', {'p': x['phone_pending']})].join(' · ')),
-                  trailing: const Icon(Icons.open_in_new_rounded, size: 18),
-                  onTap: () => openWeb(context, S.t('Settings'), '/settings'),
+                  trailing: const Icon(Icons.chevron_right_rounded),
+                  onTap: () => changePhone(x),
                 ),
               ]),
               FieldGroup(title: S.t('Guests'), children: [
@@ -101,16 +128,16 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 ]),
               FieldGroup(title: S.t('More settings'), children: [
                 for (final e in [
-                  (Icons.account_balance_outlined, S.t('Payments & SMS to guests'), '/settings/payments'),
-                  (Icons.card_giftcard_rounded, S.t('Free trial for guests'), '/settings/free-trial'),
-                  (Icons.palette_outlined, S.t('Login page design'), '/portal'),
+                  if (x['owner'] == true) (Icons.account_balance_rounded, S.t('Payments & SMS to guests'), kGood, const PaymentSettingsScreen()),
+                  (Icons.card_giftcard_rounded, S.t('Free trial for guests'), Colors.pink, const FreeTrialScreen()),
+                  (Icons.palette_rounded, S.t('Login page design'), Colors.deepPurple, const PortalScreen()),
                 ])
                   SnTile(
                     contentPadding: EdgeInsets.zero,
-                    leading: Icon(e.$1),
+                    leading: SnBadge(e.$1, color: e.$3),
                     title: Text(e.$2),
                     trailing: const Icon(Icons.chevron_right_rounded),
-                    onTap: () => openWeb(context, e.$2, e.$3),
+                    onTap: () => openPage(context, e.$4),
                   ),
               ]),
             ]),

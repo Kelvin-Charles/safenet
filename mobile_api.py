@@ -8,14 +8,15 @@ Two kinds of people use the app:
   * Wi-Fi customers (guests): sign in with their phone number and a code they bought with it, and see what they
     bought, at which businesses and sites, their time and data left, and what they spent, at every SafeNet business.
 
-Pages the app doesn't have its own screen for yet open in the app's browser, already signed in (/api/m/web-link).
+The screens for the plan, withdrawals, equipment, guides and the rest are in mobile_more.py. App versions before 1.2 open
+those as web pages, already signed in (/api/m/web-link).
 """
 import hashlib
 import re
 from datetime import datetime, timedelta
 from decimal import Decimal
 
-from flask import Blueprint, abort, g, jsonify, redirect, request
+from flask import Blueprint, abort, g, jsonify, redirect, request, session
 from flask_login import current_user, login_user
 from itsdangerous import BadSignature, SignatureExpired
 from sqlalchemy import desc, func, or_
@@ -34,6 +35,10 @@ GUEST_DAYS = 365
 WEB_LINK_SECONDS = 120
 PER_PAGE = 30
 # what a partner (read-only account) may send besides looking
+EXPIRED_OK = {'mobile.login', 'mobile.config', 'mobile.me', 'mobile.language', 'mobile.web_link', 'mobile.delete_me', 'mobile.push_register',
+              'mobile.push_unregister', 'mobile.push_config', 'mobile.alerts', 'mobile.alerts_count', 'mobile.plan_billing', 'mobile.plan_pay',
+              'mobile.plan_payment', 'mobile.guides', 'mobile.guide', 'mobile.privacy', 'mobile.wallet', 'mobile.wallet_deposit',
+              'mobile.wallet_deposit_status'}      # what the app may still open when the SafeNet plan is over (to renew it)
 VIEWER_POSTS = {'mobile.login', 'mobile.web_link', 'mobile.guest_login', 'mobile.delete_me'}
 
 
@@ -176,6 +181,11 @@ def login():
     return jsonify(token=_business_token(admin), me=_me_json(admin))
 
 
+def _plan_state(tenant):
+    st = A.billing_state(tenant)
+    return {'state': st['state'], 'ends': _iso(st['end']), 'days_left': st['days_left']}
+
+
 def _me_json(admin):
     tenant = (A.current_tenant() if current_user.is_authenticated else None) or admin.tenant
     sites = A.tenant_sites(tenant.id)
@@ -188,7 +198,8 @@ def _me_json(admin):
                  'language': admin.language or 'en', 'viewer': admin.is_viewer},
         'tenant': {'id': tenant.id, 'name': tenant.name, 'slug': tenant.slug, 'currency': tenant.currency or 'TZS',
                    'status': tenant.status, 'payment_mode': tenant.payment_mode,
-                   'trial_ends': _iso(tenant.trial_ends_at),
+                   'trial_ends': _iso(tenant.trial_ends_at), 'expired': bool(A.tenant_blocked(tenant)),
+                   'plan': _plan_state(tenant) if admin.has_role('admin') else None,
                    'guest_app': f'{A.Config.PUBLIC_URL}/app/{tenant.slug}'},
         'sites': [{'id': s.id, 'name': s.name, 'reyee': bool(s.ruijie_ready)} for s in sites],
         'fixed_site': admin.site_id if admin.site_id and not admin.is_superadmin else None,
@@ -307,7 +318,6 @@ def enter(token):
     db.session.add(RateEvent(kind='mweb', key=used))
     db.session.commit()
     login_user(admin)
-    from flask import session
     if data.get('s'):
         session['site_id'] = data['s']
     session['in_app'] = True          # the page drops the web menu and top bar (base.html)
@@ -1290,6 +1300,20 @@ def settings_save():
             setattr(t, key, str(d[key] or '').strip()[:size] or None)
     if 'block_tethering' in d:
         t.block_tethering = bool(d['block_tethering'])
+    if 'currency' in d:
+        currency = str(d['currency'] or '').strip().upper()
+        if not re.fullmatch(r'[A-Z]{3}', currency):
+            db.session.rollback()
+            return _err(tr('The currency is three letters, like TZS.'), 400)
+        t.currency = currency
+    if 'phone' in d:                    # the first one is saved; a change waits for SafeNet (withdrawal codes go there)
+        phone = str(d['phone'] or '').strip()[:20]
+        if phone and not A._normalize_tz_phone(phone):
+            db.session.rollback()
+            return _err(tr('Enter your phone number, e.g. 0712 345 678.'), 400)
+        A._ask_phone_change(t, phone)
+        session.pop('_flashes', None)
+        session.modified = False
     if current_user.has_role('owner'):
         if 'notify_phone' in d:
             raw = str(d['notify_phone'] or '').strip()

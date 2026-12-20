@@ -202,10 +202,16 @@ def block_suspended_tenants():
                 flash(f'{tenant.name} is suspended, so its owner cannot use SafeNet.', 'warning')
                 return redirect(url_for('stop_impersonating'))
         if tenant is None or tenant.status == 'suspended' or not current_user.is_active:
+            if (request.endpoint or '').startswith('mobile.'):
+                return jsonify(error=tr('This account is suspended. Please contact support.')), 401
             logout_user()
             flash(tr('This account is suspended. Please contact support.'), 'danger')
             return redirect(url_for('login'))
         if tenant_blocked(tenant) and request.endpoint not in BILLING_ENDPOINTS:
+            if (request.endpoint or '').startswith('mobile.'):
+                if request.endpoint in mobile_api.EXPIRED_OK:
+                    return None
+                return jsonify(error=tr('Your SafeNet subscription has expired and your Wi-Fi is paused. Renew to continue.'), expired=True), 402
             flash(tr('Your SafeNet subscription has expired and your Wi-Fi is paused. Renew to continue.'), 'danger')
             return redirect(url_for('billing'))
 
@@ -495,18 +501,23 @@ def docs(slug='start'):
     if slug not in index:
         abort(404)
     i = index[slug]
+    return render_template(f'docs/{slug}.html', pages=DOC_PAGES, page=DOC_PAGES[i],
+                           prev=DOC_PAGES[i - 1] if i > 0 else None,
+                           next=DOC_PAGES[i + 1] if i + 1 < len(DOC_PAGES) else None, **_docs_values())
+
+
+def _docs_values():
+    """The addresses, ports and names the guides show (here and in the mobile app)."""
     home = Tenant.query.filter_by(slug=migrations.DEFAULT_TENANT_SLUG).first()
     public = Config.PUBLIC_URL or request.host_url.rstrip('/')
-    return render_template(f'docs/{slug}.html', pages=DOC_PAGES, page=DOC_PAGES[i], wifidog_base=Config.WIFIDOG_BASE, sms_price=Config.SMS_PRICE,
-                           wifidog_host=urlparse(Config.WIFIDOG_BASE).hostname, wifidog_port=urlparse(Config.WIFIDOG_BASE).port or 80,
-                           server_ip=_server_ip(),
-                           unifi_inform_url=Config.UNIFI_INFORM_URL, unifi_portal_host=Config.UNIFI_PORTAL_HOST, unifi_portal_ip=_unifi_portal_ip(),
-                           prev=DOC_PAGES[i - 1] if i > 0 else None,
-                           next=DOC_PAGES[i + 1] if i + 1 < len(DOC_PAGES) else None,
-                           public_url=public, public_host=urlparse(public).hostname or request.host,
-                           omada_host=Config.OMADA_HOSTED_HOST, omada_hosted=_omada_hosted_available(),
-                           repo_url='https://github.com/Kelvin-Charles/safenet.git',
-                           support=(home.support_phone if home else None) or Config.HOTSPOT_SUPPORT)
+    return dict(wifidog_base=Config.WIFIDOG_BASE, sms_price=Config.SMS_PRICE,
+                wifidog_host=urlparse(Config.WIFIDOG_BASE).hostname, wifidog_port=urlparse(Config.WIFIDOG_BASE).port or 80,
+                server_ip=_server_ip(),
+                unifi_inform_url=Config.UNIFI_INFORM_URL, unifi_portal_host=Config.UNIFI_PORTAL_HOST, unifi_portal_ip=_unifi_portal_ip(),
+                public_url=public, public_host=urlparse(public).hostname or request.host,
+                omada_host=Config.OMADA_HOSTED_HOST, omada_hosted=_omada_hosted_available(),
+                repo_url='https://github.com/Kelvin-Charles/safenet.git',
+                support=(home.support_phone if home else None) or Config.HOTSPOT_SUPPORT)
 
 
 @app.route('/dashboard')
@@ -730,10 +741,10 @@ def edit_user(user_id):
     form = UserForm(obj=user)
     form.plan_id.choices = [(0, tr('-- No Plan --'))] + [(p.id, p.name) for p in scoped(Plan).filter_by(is_active=True).all()]
     
-    # Convert data_cap from bytes to GB for display
-    if user.data_cap:
+    # Convert data_cap from bytes to GB for display (a posted form keeps what was typed)
+    if request.method == 'GET' and user.data_cap:
         form.data_cap.data = int(user.data_cap / 1073741824)
-    if user.data_cap_period:
+    if request.method == 'GET' and user.data_cap_period:
         form.data_cap_period.data = user.data_cap_period
     
     # Get NAS list for testing
@@ -1447,6 +1458,8 @@ VOUCHER_CODE_LENGTH = 8
 
 
 def _check_csrf():
+    if g.get('csrf_valid'):            # the mobile app's API: signed in by token, no cookie to misuse (mobile_more._web)
+        return
     try:
         validate_csrf(request.form.get('csrf_token') or request.headers.get('X-CSRFToken'))
     except ValidationError:
@@ -2084,11 +2097,13 @@ def _offer_for(tenant_id, package, site_id, now=None):
 def _guest_packages(tenant, site_id):
     """The packages guests can buy at a site, as the login pages, the guest app and the gateway box show them:
     an offer's price and time already in, and its name in the description."""
-    out = []
+    out, site = [], db.session.get(Site, site_id) if site_id else None
     for p in _site_packages(Package.query.filter_by(tenant_id=tenant.id, is_active=True, show_on_portal=True), site_id) \
             .order_by(Package.sort_order, Package.price):
         offer = _offer_for(tenant.id, p, site_id)
         price, minutes = offer.terms(p) if offer else (p.price, p.validity_minutes)
+        if not _ruijie_can_use(site, minutes):
+            continue
         note = f'🎁 {offer.name}' if offer else ''
         out.append({'id': p.id, 'name': p.name, 'description': ' · '.join(x for x in (note, p.description or '') if x),
                     'price': f'{price:.0f}', 'currency': p.currency, 'validity_minutes': minutes,
@@ -3092,6 +3107,13 @@ def site_wifi(site_id):
     if not _omada_openapi_available():
         flash(tr("Adding access points from SafeNet isn't switched on for this server yet."), 'warning')
         return redirect(url_for('sites_page'))
+    devices, guests, error = _omada_site_now(site)
+    return render_template('sites_wifi.html', site=site, devices=devices, error=error, guests=guests,
+                           omada_host=Config.OMADA_HOSTED_HOST)
+
+
+def _omada_site_now(site):
+    """(access points, phones on the Wi-Fi, error) of a site on SafeNet's controller, read now."""
     devices, error = [], None
     if site.omada_site_id:
         try:
@@ -3120,8 +3142,7 @@ def site_wifi(site_id):
                            'code': thing.code if isinstance(thing, Voucher) else (thing.username if thing is not None else ''),
                            'left': format_minutes(left // 60) if left and left > 0 else '', 'why': why})
         guests.sort(key=lambda g: (not g['authorized'], g['username'] is not None, g['name']))
-    return render_template('sites_wifi.html', site=site, devices=devices, error=error, guests=guests,
-                           omada_host=Config.OMADA_HOSTED_HOST)
+    return devices, guests, error
 
 
 @app.route('/sites/<int:site_id>/wifi/setup', methods=['POST'])
@@ -4388,6 +4409,32 @@ def _ruijie_package(site, minutes):
     return next((p for p in _ruijie_info(site).get('packages', []) if p.get('minutes') == minutes), None)
 
 
+def _ruijie_can_use(site, minutes):
+    """Can a code of this length log in at the site? On Reyee only if Ruijie Cloud has a package that long:
+    without one the guest would pay for a code Ruijie refuses."""
+    return site is None or not site.ruijie_ready or _ruijie_package(site, minutes) is not None
+
+
+RUIJIE_RETRY_MINUTES = 20     # how often packages Ruijie Cloud didn't make are tried again
+
+
+def _ruijie_retry_packages():
+    """Packages sold at a site that Ruijie Cloud still lacks (a project just made there refuses for a while): try again,
+    so nobody has to press Read packages again."""
+    for site in Site.query.filter(Site.ruijie_group_id.isnot(None)).all():
+        if not site.ruijie_ready or _ruijie_paused(site.ruijie_appid):
+            continue
+        sold = _site_packages(Package.query.filter_by(tenant_id=site.tenant_id, is_active=True), site.id).all()
+        if all(_ruijie_package(site, p.validity_minutes) for p in sold):
+            continue
+        info, now = _ruijie_info(site), int(time.time())
+        if now - int(info.get('tried_at') or 0) < RUIJIE_RETRY_MINUTES * 60:
+            continue
+        site.ruijie_packages = json.dumps({**info, 'tried_at': now})      # before trying: other workers leave it alone
+        db.session.commit()
+        _ruijie_refresh(site.tenant_id, site.id)
+
+
 def _ruijie_make_voucher(site, cloud, voucher, package, keep_code=False):
     """Make the voucher on Ruijie Cloud with SafeNet's code; when Ruijie won't take codes it didn't make
     ("Invalid code"), let Ruijie make one and use that code in SafeNet too (remembered for the site).
@@ -4557,6 +4604,11 @@ def _ruijie_push_now(vouchers, seconds=15):
 
 
 def _ruijie_push_due_now():
+    try:
+        _ruijie_retry_packages()
+    except Exception:
+        db.session.rollback()
+        log.exception('ruijie packages retry failed')
     try:
         _ruijie_requeue()
     except Exception:
@@ -4851,7 +4903,7 @@ def _ruijie_loop():
 
 def _ruijie_read(site, cloud):
     """Read the account's projects, choose this site's (the only one, or the one picked), and its packages."""
-    info = {'projects': cloud.projects(), 'packages': []}
+    info = {'projects': cloud.projects(), 'packages': [], 'tried_at': int(time.time())}
     ids = [p[0] for p in info['projects']]
     if site.ruijie_group_id not in ids:
         # SafeNet's own account holds many businesses' projects: only the platform admin picks one
@@ -4919,7 +4971,7 @@ def _ruijie_make_packages(site, cloud, have):
             cloud.create_package(site.ruijie_group_id, f'SafeNet {format_minutes(m)}', m, devices=p.max_devices or 1, price=f'{p.price:.0f}',
                                  down_kbps=ruijie.kbps(p.plan.download_speed if p.plan else ''), up_kbps=ruijie.kbps(p.plan.upload_speed if p.plan else ''))
         except ruijie.RuijieError as e:
-            log.info('ruijie cloud refused to create a package for site %s: %s', site.id, e)
+            log.warning('ruijie cloud refused to create a package for site %s: %s', site.id, e)
             return str(e)[:200]
     return ''
 
@@ -6510,26 +6562,40 @@ def _phone_codes(tenant_id, phone, days=30):
 @login_required
 @role_required('admin')
 def outage():
+    if request.method == 'POST':
+        _check_csrf()
+    f = request.form if request.method == 'POST' else request.args
+    page = _outage_work(f, apply=request.method == 'POST' and f.get('action') == 'apply')
+    if page.get('done'):
+        flash(page['done'], 'success')
+        return redirect(url_for('outage', site_id=page['site'].id))
+    if page['problem']:
+        flash(page['problem'], 'danger')
+    return render_template('vouchers/outage.html', **page)
+
+
+def _outage_work(f, apply=False):
+    """The guests an outage hit and what they get; `apply`: give it to them (the web page and the mobile app).
+    f: site_id, starts_at, ends_at (local time), give, text, sms, picking + vid (the codes ticked), note."""
     tenant = current_tenant()
     sites = tenant_sites()
     sw = getattr(current_user, 'language', None) == 'sw'
-    f = request.form if request.method == 'POST' else request.args
     site = next((x for x in sites if x.id == f.get('site_id', type=int)), None) or next((x for x in sites if x.ruijie_ready), sites[0])
     reyee = bool(site.ruijie_ready)
     offset = _local_offset()
     parse = lambda x: datetime.strptime(x, '%Y-%m-%dT%H:%M') - offset if x else None
     now = datetime.utcnow()
+    items, problem = [], None
     try:
         starts, ends = parse(f.get('starts_at')), parse(f.get('ends_at'))
     except ValueError:
         starts = ends = None
-        flash(tr('Check the dates.'), 'danger')
+        problem = tr('Check the dates.')
     lengths = sorted({int(p['minutes']) for p in _ruijie_info(site).get('packages', []) if p.get('minutes')}) if reyee else []
     give = f.get('give', type=int)                      # minutes for everyone; 0/None = the time each one lost
     template = (f.get('text') or '').strip() or _outage_template(reyee, sw)
     # SMS on until the owner unticks it (the box only exists once guests are listed)
-    send_sms = sms_is_configured() and (f.get('sms') == '1' if request.form.get('picking') else True)
-    items, problem = [], None
+    send_sms = sms_is_configured() and (f.get('sms') == '1' if f.get('picking') else True)
     if starts and ends:
         if ends <= starts:
             problem = tr('The outage must end after it starts.')
@@ -6544,7 +6610,7 @@ def outage():
         give = next((m for m in lengths if m >= need), lengths[-1])
     if not reyee and give not in (60, 120, 180, 360, 720, 1440, 2880):
         give = 0
-    picked = {int(x) for x in request.form.getlist('vid') if x.isdigit()} if request.form.get('picking') else {v.id for v, _, _ in items}
+    picked = {int(x) for x in f.getlist('vid') if x.isdigit()} if f.get('picking') else {v.id for v, _, _ in items}
     chosen = [(v, lost, phone) for v, lost, phone in items if v.id in picked]
     minutes_for = lambda lost: give or lost
     sms_lang = 'sw' if sw else 'en'
@@ -6553,72 +6619,68 @@ def outage():
     parts = max((sms_parts(t.replace('{code}', 'X' * 8)) for _, t in texts), default=1)
     cost = Decimal(len(texts) * parts * Config.SMS_PRICE) if send_sms else Decimal(0)
     balance = tenant_balance(tenant.id)[0] if tenant.payment_mode == 'platform' else None
-    if request.method == 'POST' and problem is None:
-        _check_csrf()
-        if f.get('action') == 'apply':
-            if not chosen:
-                problem = tr('Tick at least one code.')
-            elif reyee and not lengths:
-                problem = tr('Ruijie Cloud has no voucher packages for this site yet. Press Read packages on Sites, then try again.')
-            elif send_sms and texts and '{code}' not in template and reyee:
-                problem = tr('Keep {code} in the message: it is the free code the guest types.')
-            elif send_sms and len(template) > 400:
-                problem = tr('The message can be up to {n} characters.', n=400)
-            elif send_sms and balance is not None and cost > balance:
-                problem = tr('Your SafeNet Pay balance ({cur} {balance}) is less than the cost ({cur} {cost}).', cur=tenant.currency or 'TZS',
-                             balance=f'{balance:,.0f}', cost=f'{cost:,.0f}')
-            else:
-                record = Outage(tenant_id=tenant.id, site_id=site.id, starts_at=starts, ends_at=ends, created_by_id=current_user.id,
-                                note=(f.get('note') or '').strip()[:120] or None)
-                db.session.add(record)
-                db.session.flush()
-                links = {p: _my_link(t) for p, t in _sms_contacts(tenant.id, sorted({ph for _, _, ph in chosen if ph})).items()}
-                targets = []
-                for v, lost, phone in chosen:
-                    m = minutes_for(lost)
-                    credit = OutageCredit(outage_id=record.id, voucher_id=v.id, minutes=m, phone=phone)
-                    if reyee:          # Ruijie Cloud keeps the code's time: a free code for the time lost
-                        gift = _create_vouchers(1, v.plan, m, None, f'Outage {(starts + offset).strftime("%d/%m %H:%M")}',
-                                                tenant=tenant.id, max_devices=v.max_devices, site_id=site.id)[0]
-                        db.session.flush()
-                        credit.gift_voucher_id = gift.id
-                        if phone:
-                            targets.append((phone, f'{tenant.name}: ' + template.replace('{time}', portal_ui.duration(m, sms_lang))
-                                            .replace('{link}', links[phone]), gift.id))
-                    else:              # SafeNet keeps the time: the code's end moves later (from now, if it ended meanwhile)
-                        new_end = max(v.expires_at, now) + timedelta(minutes=m)
-                        v.validity_minutes = math.ceil((new_end - v.first_used_at).total_seconds() / 60)
-                        v.expires_at = new_end
-                        if phone:
-                            targets.append((phone, f'{tenant.name}: ' + template.replace('{time}', portal_ui.duration(m, sms_lang))
-                                            .replace('{code}', v.code).replace('{link}', links[phone])))
-                    db.session.add(credit)
-                if send_sms and targets:
-                    campaign = SmsCampaign(tenant_id=tenant.id, site_id=site.id, kind='outage', text=template[:640], recipients=len(targets),
-                                           parts=parts, status='sending', created_by_id=current_user.id)
-                    db.session.add(campaign)
+    if apply and problem is None:
+        if not chosen:
+            problem = tr('Tick at least one code.')
+        elif reyee and not lengths:
+            problem = tr('Ruijie Cloud has no voucher packages for this site yet. Press Read packages on Sites, then try again.')
+        elif send_sms and texts and '{code}' not in template and reyee:
+            problem = tr('Keep {code} in the message: it is the free code the guest types.')
+        elif send_sms and len(template) > 400:
+            problem = tr('The message can be up to {n} characters.', n=400)
+        elif send_sms and balance is not None and cost > balance:
+            problem = tr('Your SafeNet Pay balance ({cur} {balance}) is less than the cost ({cur} {cost}).', cur=tenant.currency or 'TZS',
+                         balance=f'{balance:,.0f}', cost=f'{cost:,.0f}')
+        else:
+            record = Outage(tenant_id=tenant.id, site_id=site.id, starts_at=starts, ends_at=ends, created_by_id=current_user.id,
+                            note=(f.get('note') or '').strip()[:120] or None)
+            db.session.add(record)
+            db.session.flush()
+            links = {p: _my_link(t) for p, t in _sms_contacts(tenant.id, sorted({ph for _, _, ph in chosen if ph})).items()}
+            targets = []
+            for v, lost, phone in chosen:
+                m = minutes_for(lost)
+                credit = OutageCredit(outage_id=record.id, voucher_id=v.id, minutes=m, phone=phone)
+                if reyee:          # Ruijie Cloud keeps the code's time: a free code for the time lost
+                    gift = _create_vouchers(1, v.plan, m, None, f'Outage {(starts + offset).strftime("%d/%m %H:%M")}',
+                                            tenant=tenant.id, max_devices=v.max_devices, site_id=site.id)[0]
                     db.session.flush()
-                    record.campaign_id = campaign.id
-                db.session.commit()
-                if reyee:
-                    _ruijie_push_soon()
-                if send_sms and targets:
-                    threading.Thread(target=_send_offer_campaign, args=(record.campaign_id, targets), daemon=True).start()
-                log.info('tenant %s: outage %s at site %s, %d codes made up for', tenant.id, record.id, site.id, len(chosen))
-                flash((tr('{n} guests got a free code for the time they lost.', n=len(chosen)) if reyee else
-                       tr('{n} codes got their lost time back.', n=len(chosen)))
-                      + (' ' + tr('{n} SMS are being sent.', n=len(targets)) if send_sms and targets else ''), 'success')
-                return redirect(url_for('outage', site_id=site.id))
-    if problem:
-        flash(problem, 'danger')
+                    credit.gift_voucher_id = gift.id
+                    if phone:
+                        targets.append((phone, f'{tenant.name}: ' + template.replace('{time}', portal_ui.duration(m, sms_lang))
+                                        .replace('{link}', links[phone]), gift.id))
+                else:              # SafeNet keeps the time: the code's end moves later (from now, if it ended meanwhile)
+                    new_end = max(v.expires_at, now) + timedelta(minutes=m)
+                    v.validity_minutes = math.ceil((new_end - v.first_used_at).total_seconds() / 60)
+                    v.expires_at = new_end
+                    if phone:
+                        targets.append((phone, f'{tenant.name}: ' + template.replace('{time}', portal_ui.duration(m, sms_lang))
+                                        .replace('{code}', v.code).replace('{link}', links[phone])))
+                db.session.add(credit)
+            if send_sms and targets:
+                campaign = SmsCampaign(tenant_id=tenant.id, site_id=site.id, kind='outage', text=template[:640], recipients=len(targets),
+                                       parts=parts, status='sending', created_by_id=current_user.id)
+                db.session.add(campaign)
+                db.session.flush()
+                record.campaign_id = campaign.id
+            db.session.commit()
+            if reyee:
+                _ruijie_push_soon()
+            if send_sms and targets:
+                threading.Thread(target=_send_offer_campaign, args=(record.campaign_id, targets), daemon=True).start()
+            log.info('tenant %s: outage %s at site %s, %d codes made up for', tenant.id, record.id, site.id, len(chosen))
+            done = (tr('{n} guests got a free code for the time they lost.', n=len(chosen)) if reyee else
+                    tr('{n} codes got their lost time back.', n=len(chosen))) \
+                + (' ' + tr('{n} SMS are being sent.', n=len(targets)) if send_sms and targets else '')
+            return {'done': done, 'site': site}
     history = Outage.query.filter_by(tenant_id=tenant.id).order_by(Outage.id.desc()).limit(10).all()
     local = lambda d: (d + offset).strftime('%Y-%m-%dT%H:%M') if d else ''
-    return render_template('vouchers/outage.html', sites=sites, site=site, reyee=reyee, lengths=lengths, give=give,
-                           starts_local=local(starts), ends_local=local(ends) or local(now), items=items, picked=picked,
-                           chosen=len(chosen), with_phone=len(texts), template=template, send_sms=send_sms, sms_ready=sms_is_configured(),
-                           parts=parts, cost=cost, balance=balance, currency=tenant.currency or 'TZS', price=Config.SMS_PRICE,
-                           history=history, offset=offset, checked=bool(starts and ends and problem is None),
-                           first=_outage_first(tenant, chosen, give, reyee, sms_lang))
+    return dict(problem=problem, sites=sites, site=site, reyee=reyee, lengths=lengths, give=give,
+                starts_local=local(starts), ends_local=local(ends) or local(now), items=items, picked=picked,
+                chosen=len(chosen), with_phone=len(texts), template=template, send_sms=send_sms, sms_ready=sms_is_configured(),
+                parts=parts, cost=cost, balance=balance, currency=tenant.currency or 'TZS', price=Config.SMS_PRICE,
+                history=history, offset=offset, checked=bool(starts and ends and problem is None),
+                first=_outage_first(tenant, chosen, give, reyee, sms_lang))
 
 
 def _outage_first(tenant, chosen, give, reyee, lang):
@@ -7607,6 +7669,8 @@ def _start_purchase(tenant, site_id, package, phone, network=None, mac=None, ip=
         return None, 'Mobile payments are not available right now.', 503
     offer = _offer_for(tenant.id, package, site_id)
     price, minutes = offer.terms(package) if offer else (package.price, package.validity_minutes)
+    if not _ruijie_can_use(db.session.get(Site, site_id) if site_id else None, minutes):
+        return None, "This package isn't ready on this Wi-Fi yet. Choose another one, or ask the Wi-Fi owner.", 503
     # Gateways send the network the guest picked; older ones don't, then the number decides
     problem = check_network(phone, network or None, price, package.currency, networks=paylib.networks(account))
     if problem:
@@ -8949,6 +9013,14 @@ def gateways():
     return render_template('gateways/list.html', gateways=items, form=GatewayForm(), now=datetime.utcnow())
 
 
+def _new_gateway(name, site):
+    key = 'sgw_' + secrets.token_urlsafe(32)
+    gw = Gateway(tenant_id=tenant_id(), name=name, key_prefix=key[:8], key_hash=_hash_key(key), site_id=site.id)
+    db.session.add(gw)
+    db.session.commit()
+    return gw, key
+
+
 @app.route('/gateways/add', methods=['POST'])
 @login_required
 @role_required('admin')
@@ -8960,11 +9032,7 @@ def add_gateway():
     if not form.validate_on_submit():
         flash(tr('Give the gateway a name.'), 'danger')
         return redirect(url_for('gateways'))
-    key = 'sgw_' + secrets.token_urlsafe(32)
-    gw = Gateway(tenant_id=tenant_id(), name=form.name.data.strip(), key_prefix=key[:8], key_hash=_hash_key(key),
-                 site_id=_site_from_form().id)
-    db.session.add(gw)
-    db.session.commit()
+    gw, key = _new_gateway(form.name.data.strip(), _site_from_form())
     # The key is shown once and never stored in plain text
     return render_template('gateways/created.html', gateway=gw, key=key,
                            api_url=Config.PUBLIC_URL or request.host_url.rstrip('/'))
@@ -9724,7 +9792,11 @@ def _contact_email():
 
 @app.route('/privacy')
 def privacy():
-    return render_template('legal/privacy.html', contact_email=_contact_email(), updated='11 November 2026', year=datetime.utcnow().year)
+    return render_template('legal/privacy.html', **_privacy_values())
+
+
+def _privacy_values():
+    return dict(contact_email=_contact_email(), updated='11 November 2026', year=datetime.utcnow().year)
 
 
 def _new_deletion_request(kind, account, contact=None, reason=None, source='web', admin=None, verified=False):
@@ -11183,7 +11255,11 @@ def add_router():
 @login_required
 @role_required('admin')
 def router_script(router_id):
-    router = owned_or_404(Router, router_id)
+    return render_template('routers/script.html', **_router_setup(owned_or_404(Router, router_id)))
+
+
+def _router_setup(router):
+    """Everything the set-up script of a VPN router needs (the web page and the mobile app)."""
     hub = db.session.get(VpnServer, 1)
     site = db.session.get(Site, router.site_id) if router.site_id else None
     site = site if site is not None and site.tenant_id == router.tenant_id else tenant_sites(router.tenant_id)[0]
@@ -11191,12 +11267,12 @@ def router_script(router_id):
         site.portal_token = secrets.token_urlsafe(12)[:16]
         db.session.commit()
     base = Config.PUBLIC_URL or request.host_url.rstrip('/')
-    return render_template('routers/script.html', router=router, hub=hub, online=_router_online(router),
-                           api_password=_mikrotik_password(router) if router.vendor == 'mikrotik' else '',
-                           private_key=secretbox.decrypt(router.private_key_enc), config=Config,
-                           login_html=base + url_for('mikrotik_login_file', token=site.portal_token),
-                           portal_host=urlparse(base).hostname,
-                           block_tethering=db.session.get(Tenant, router.tenant_id).block_tethering)
+    return dict(router=router, hub=hub, online=_router_online(router),
+                api_password=_mikrotik_password(router) if router.vendor == 'mikrotik' else '',
+                private_key=secretbox.decrypt(router.private_key_enc), config=Config,
+                login_html=base + url_for('mikrotik_login_file', token=site.portal_token),
+                portal_host=urlparse(base).hostname,
+                block_tethering=db.session.get(Tenant, router.tenant_id).block_tethering)
 
 
 @app.route('/routers/<int:router_id>/toggle', methods=['POST'])
@@ -12473,6 +12549,7 @@ def seed_users(path, update_password, plan, tenant_slug):
 
 # The mobile app's API (mobile_api.py)
 import mobile_api  # noqa: E402
+import mobile_more  # noqa: E402,F401  (more of its routes)
 mobile_api.init(app, sys.modules[__name__])
 agents.init(app, sys.modules[__name__])
 

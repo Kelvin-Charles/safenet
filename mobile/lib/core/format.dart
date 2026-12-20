@@ -73,3 +73,12 @@ String localPhone(String? p) {
   if (x.length == 10) x = '${x.substring(0, 4)} ${x.substring(4, 7)} ${x.substring(7)}';
   return x;
 }
+
+const _swMonths = ['Jan', 'Feb', 'Mac', 'Apr', 'Mei', 'Jun', 'Jul', 'Ago', 'Sep', 'Okt', 'Nov', 'Des'];
+
+/// A day: 20 Dec 2026 / 20 Des 2026.
+String dayName(String? iso) {
+  final d = parseIso(iso);
+  if (d == null) return '—';
+  return S.lang == 'sw' ? '${d.day} ${_swMonths[d.month - 1]} ${d.year}' : DateFormat('d MMM yyyy').format(d);
+}

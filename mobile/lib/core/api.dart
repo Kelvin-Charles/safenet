@@ -51,10 +51,13 @@ class Api {
   }
 
   Future<Map<String, dynamic>> get(String path, [Map<String, dynamic>? query]) =>
-      _send(() => _client.get(_uri(path, query), headers: _headers));
+      _send(() => _client.get(_uri(path, query), headers: _headers), path);
 
   Future<Map<String, dynamic>> post(String path, [Map<String, dynamic>? body]) =>
-      _send(() => _client.post(_uri(path), headers: _headers, body: jsonEncode(body ?? {})));
+      _send(() => _client.post(_uri(path), headers: _headers, body: jsonEncode(body ?? {})), path);
+
+  /// Asking a controller or paying out can take the server a while; everything else answers within 30 seconds.
+  static final _slow = RegExp(r'/(equipment|withdraw|outage|billing|routers|details)\b');
 
   /// A file from the API (e.g. a PDF report), as bytes.
   Future<List<int>> getBytes(String path, [Map<String, dynamic>? query]) async {
@@ -62,7 +65,7 @@ class Api {
     try {
       r = await _client.get(_uri(path, query), headers: {..._headers, 'Accept': '*/*'}).timeout(const Duration(seconds: 60));
     } catch (_) {
-      throw ApiError('No connection to SafeNet. Check your internet and try again.');
+      throw ApiError(S.t('No connection to SafeNet. Check your internet and try again.'));
     }
     if (r.statusCode >= 200 && r.statusCode < 300) return r.bodyBytes;
     if (r.statusCode == 401 && token != null) onSignedOut?.call();
@@ -70,17 +73,17 @@ class Api {
     try {
       message = (jsonDecode(utf8.decode(r.bodyBytes)) as Map)['error'] as String?;
     } catch (_) {}
-    throw ApiError(message ?? 'Something went wrong (${r.statusCode}). Try again.', r.statusCode);
+    throw ApiError(message ?? S.t('Something went wrong ({code}). Try again.', {'code': r.statusCode}), r.statusCode);
   }
 
-  Future<Map<String, dynamic>> delete(String path) => _send(() => _client.delete(_uri(path), headers: _headers));
+  Future<Map<String, dynamic>> delete(String path) => _send(() => _client.delete(_uri(path), headers: _headers), path);
 
-  Future<Map<String, dynamic>> _send(Future<http.Response> Function() call) async {
+  Future<Map<String, dynamic>> _send(Future<http.Response> Function() call, String path) async {
     http.Response r;
     try {
-      r = await call().timeout(const Duration(seconds: 30));
+      r = await call().timeout(Duration(seconds: _slow.hasMatch(path) ? 100 : 30));
     } catch (_) {
-      throw ApiError('No connection to SafeNet. Check your internet and try again.');
+      throw ApiError(S.t('No connection to SafeNet. Check your internet and try again.'));
     }
     Map<String, dynamic> data = {};
     try {
@@ -89,6 +92,6 @@ class Api {
     } catch (_) {}
     if (r.statusCode >= 200 && r.statusCode < 300) return data;
     if (r.statusCode == 401 && token != null) onSignedOut?.call();
-    throw ApiError((data['error'] as String?) ?? 'Something went wrong (${r.statusCode}). Try again.', r.statusCode, data);
+    throw ApiError((data['error'] as String?) ?? S.t('Something went wrong ({code}). Try again.', {'code': r.statusCode}), r.statusCode, data);
   }
 }

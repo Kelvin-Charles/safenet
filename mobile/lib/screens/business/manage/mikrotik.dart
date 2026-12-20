@@ -8,7 +8,8 @@ import '../../../ui/form_bits.dart';
 import '../../../ui/kit.dart';
 import '../../../ui/theme.dart';
 import '../../../ui/widgets.dart';
-import '../web_page.dart';
+import 'equipment.dart';
+import '../../../ui/page_bits.dart';
 
 /// 12300000 -> "12.3 Mbps"
 String bitrate(num? bps) => bps == null ? '–' : bps >= 1e6 ? '${(bps / 1e6).toStringAsFixed(1)} Mbps' : '${(bps / 1e3).round()} kbps';
@@ -115,7 +116,7 @@ class _MikrotikScreenState extends State<MikrotikScreen> {
                       if (router['setup'] == true)
                         SnButton(
                           onPressed: () async {
-                            await openWeb(context, S.t('Turn on stats and control'), '/routers/${widget.id}/manage');
+                            await openPage(context, RouterSetupScreen(id: widget.id, name: widget.name, controlOnly: true));
                             if (mounted) await reload();
                           },
                           child: Text(S.t('Turn on stats and control')),
@@ -138,14 +139,7 @@ class _MikrotikScreenState extends State<MikrotikScreen> {
               if (busy) const Padding(padding: EdgeInsets.only(bottom: 8), child: SnProgressBar()),
               Text([x['model'], 'RouterOS ${x['version']}'].where((v) => '$v'.isNotEmpty).join(' · '), style: small),
               const SizedBox(height: 10),
-              GridView.count(
-                crossAxisCount: 2,
-                shrinkWrap: true,
-                physics: const NeverScrollableScrollPhysics(),
-                mainAxisSpacing: 12,
-                crossAxisSpacing: 12,
-                childAspectRatio: 1.05,
-                children: [
+              PairGrid(children: [
                   StatTile(icon: Icons.people_rounded, label: S.t('Guests'), value: '${guests.length}', color: kGood),
                   StatTile(icon: Icons.timelapse_rounded, label: S.t('Running for'), value: uptime(x['uptime'] as num?), color: Colors.indigo),
                   StatTile(icon: Icons.south_rounded, label: S.t('Download'), value: bitrate(x['down_bps'] as num?), color: kAccent),

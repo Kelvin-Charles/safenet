@@ -8,7 +8,8 @@ import '../../../ui/form_bits.dart';
 import '../../../ui/kit.dart';
 import '../../../ui/theme.dart';
 import '../../../ui/widgets.dart';
-import '../web_page.dart';
+import 'portal.dart';
+import '../../../ui/page_bits.dart';
 
 /// One change on a site's Ruijie Cloud; true when done (the server's message is shown either way).
 Future<bool> reyeeDo(BuildContext context, int site, Map<String, dynamic> body) async {
@@ -159,7 +160,7 @@ class _ReyeeScreenState extends State<ReyeeScreen> {
                         variant: SnVariant.ghost,
                         size: SnSize.small,
                         onPressed: () async {
-                          await openWeb(context, S.t('Login page design'), '/portal');
+                          await openPage(context, const PortalScreen());
                           if (mounted) await reload();
                         },
                         child: Text(S.t('Change')),

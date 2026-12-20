@@ -5,12 +5,13 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 import 'package:share_plus/share_plus.dart';
-import 'package:url_launcher/url_launcher.dart';
+import 'package:printing/printing.dart';
 
 import '../../../core/format.dart';
 import '../../../core/session.dart';
 import '../../../core/strings.dart';
 import '../../../ui/kit.dart';
+import '../../../ui/page_bits.dart';
 import '../../../ui/theme.dart';
 import '../../../ui/widgets.dart';
 import 'expenses.dart';
@@ -86,10 +87,15 @@ class _FinanceReportScreenState extends State<FinanceReportScreen> {
 
   Future<void> openPdf() async {
     final s = context.read<Session>();
-    final q = Uri(queryParameters: {...query.map((k, v) => MapEntry(k, '$v')), 'view': '1'}).query;
-    final r = await attempt(context, () => s.api.post('/api/m/web-link', {'path': '/reports/finance.pdf?$q'}));
-    if (r == null) return;
-    await launchUrl(Uri.parse(r['url'] as String), mode: LaunchMode.externalApplication);
+    setState(() => sharing = true);
+    final bytes = await attempt(context, () => s.api.getBytes('/api/m/reports/finance.pdf', query));
+    if (!mounted) return;
+    setState(() => sharing = false);
+    if (bytes == null) return;
+    await openPage(context, Scaffold(
+      appBar: SnAppBar(title: Text(S.t('Financial report'))),
+      body: PdfPreview(build: (_) async => Uint8List.fromList(bytes), canChangePageFormat: false, canChangeOrientation: false, canDebug: false, pdfFileName: 'financial-report.pdf'),
+    ));
   }
 
   @override
@@ -115,7 +121,7 @@ class _FinanceReportScreenState extends State<FinanceReportScreen> {
                 border: Border(top: BorderSide(color: Sn.line(context))),
               ),
               child: Row(children: [
-                SnIconButton(tinted: true, size: 52, tooltip: S.t('Open PDF'), onPressed: openPdf, icon: const Icon(Icons.open_in_new_rounded)),
+                SnIconButton(tinted: true, size: 52, tooltip: S.t('Open PDF'), onPressed: sharing ? null : openPdf, icon: const Icon(Icons.visibility_outlined)),
                 const SizedBox(width: 10),
                 Expanded(
                   child: SnButton.icon(
@@ -159,14 +165,7 @@ class _FinanceReportScreenState extends State<FinanceReportScreen> {
                 ),
               ),
               const SizedBox(height: 12),
-              GridView.count(
-                crossAxisCount: 2,
-                shrinkWrap: true,
-                physics: const NeverScrollableScrollPhysics(),
-                mainAxisSpacing: 12,
-                crossAxisSpacing: 12,
-                childAspectRatio: 1.08,
-                children: [
+              PairGrid(children: [
                   StatTile(icon: Icons.south_west_rounded, label: S.t('Money in'), value: money(t['sales'] as num, cur), color: kGood,
                       sub: _change(d, 'sales', true), subColor: _tone(context, d, 'sales', true)),
                   StatTile(icon: Icons.north_east_rounded, label: S.t('Money out'), value: money(t['out'] as num, cur), color: kBad,

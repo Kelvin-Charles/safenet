@@ -148,6 +148,13 @@ class Session extends ChangeNotifier {
     return sites.firstWhere((s) => s['id'] == api.siteId, orElse: () => {'name': S.t('All sites')})['name'] as String;
   }
 
+  /// New /api/m/me data (the plan was renewed, a site was added).
+  void refresh(Map<String, dynamic> fresh) {
+    me = fresh;
+    _fixSite();
+    notifyListeners();
+  }
+
   bool can(String what) => me?['can']?[what] == true;
   String get currency => (me?['tenant']?['currency'] as String?) ?? 'TZS';
 

@@ -239,6 +239,12 @@ class Cloud:
         info = info.get('data') if isinstance(info.get('data'), dict) else info
         return (str(info.get('account') or info.get('email') or ''), str(info.get('tenantId') or info.get('defaultTenantId') or ''))
 
+    @staticmethod
+    def _profile_id(made):
+        inner = made.get('data') if isinstance(made.get('data'), dict) else made.get('result') if isinstance(made.get('result'), dict) else {}
+        return next((str(v) for v in (made.get('authProfileId'), made.get('profileId'), inner.get('authProfileId'),
+                                      inner.get('profileId'), inner.get('id'), made.get('id')) if v not in (None, '')), '')
+
     def create_package(self, group_id, name, minutes, devices=1, price='', down_kbps=0, up_kbps=0):
         """Create a voucher package (user group) in the project. Not in Ruijie's published API: this is the call
         Ruijie Cloud's own pages make (profile, then user group); it may be refused for API keys."""
@@ -255,12 +261,22 @@ class Cloud:
         }
         who = urllib.parse.quote(email, safe='')
         query = {'lang': 'en', 'cloudType': 'smb', **({'tenantId': tenant} if tenant else {})}
-        made = self.call('POST', f'intlSamProfile/create/{who}/{who}/{group_id}', query, fields)
-        inner = made.get('data') if isinstance(made.get('data'), dict) else made.get('result') if isinstance(made.get('result'), dict) else {}
-        profile = next((str(v) for v in (made.get('authProfileId'), made.get('profileId'), inner.get('authProfileId'),
-                                         inner.get('profileId'), inner.get('id'), made.get('id')) if v not in (None, '')), '')
+        path = f'intlSamProfile/create/{who}/{who}/{group_id}'
+        made = self.call('POST', path, query, fields)
+        profile = self._profile_id(made)
         if not profile:
-            raise RuijieError('Ruijie Cloud made no package profile.')
+            # Ruijie says OK but gives no profile. Likely its name is taken: another SafeNet worker just made the package
+            # (then there is nothing to do), or an earlier try stopped between the profile and the user group.
+            if any(p['minutes'] == int(minutes) for p in self.packages(group_id)):
+                return
+            fields['name'] = fields['userGroupName'] = f'{name} {time.strftime("%d%m%H%M%S", time.gmtime())}'
+            made = self.call('POST', path, query, fields)
+            profile = self._profile_id(made)
+        if not profile:
+            inner = made.get('data') if isinstance(made.get('data'), dict) else made.get('result') if isinstance(made.get('result'), dict) else {}
+            said = inner.get('msg') or inner.get('message') or made.get('msg') or made.get('message') or ''
+            raise RuijieError(f'Ruijie Cloud made no package profile ({str(said)[:80] or "no reason given"}; '
+                              f'fields: {", ".join(sorted({*made, *inner}))[:80]})')
         self.call('POST', f'intl/usergroup/group/{group_id}', {'lang': 'en', 'cloudType': 'smb'},
                   {'list': [{**fields, 'authProfileId': profile}]})
 

@@ -6,7 +6,8 @@ import '../../../core/session.dart';
 import '../../../core/strings.dart';
 import '../../../ui/theme.dart';
 import '../../../ui/widgets.dart';
-import '../web_page.dart';
+import 'equipment.dart';
+import '../../../ui/page_bits.dart';
 import 'mikrotik.dart';
 import 'reyee.dart';
 import '../../../ui/kit.dart';
@@ -22,28 +23,15 @@ class SitesScreen extends StatefulWidget {
 class _SitesScreenState extends State<SitesScreen> {
   int key = 0;
 
-  Future<void> rename(Map? site) async {
-    final c = TextEditingController(text: site?['name'] as String? ?? '');
-    final name = await showSnDialog<String>(
-      context: context,
-      builder: (d) => SnDialog(
-        title: Text(site == null ? S.t('New site') : S.t('Rename site')),
-        content: SnField(controller: c, autofocus: true, textCapitalization: TextCapitalization.words, decoration: InputDecoration(labelText: S.t('Name'))),
-        actions: [
-          SnButton(variant: SnVariant.ghost, size: SnSize.small, onPressed: () => Navigator.pop(d), child: Text(S.t('Cancel'))),
-          SnButton( onPressed: () => Navigator.pop(d, c.text), child: Text(S.t('Save'))),
-        ],
-      ),
-    );
-    if (name == null || !mounted) return;
+  /// A site's name, place and the Wi-Fi guests join (the password goes in the QR code).
+  Future<void> edit(Map? site) async {
+    final done = await showSnSheet<bool>(context: context, isScrollControlled: true, builder: (_) => _SiteSheet(site: site));
+    if (done != true || !mounted) return;
     final s = context.read<Session>();
-    final r = await attempt(context, () => s.api.post(site == null ? '/api/m/sites' : '/api/m/sites/${site['id']}', {'name': name}));
-    if (r != null && mounted) {
-      try {
-        s.me = await s.api.get('/api/m/me');
-      } catch (_) {}
-      setState(() => key++);
-    }
+    try {
+      s.refresh(await s.api.get('/api/m/me'));
+    } catch (_) {}
+    if (mounted) setState(() => key++);
   }
 
   @override
@@ -51,10 +39,14 @@ class _SitesScreenState extends State<SitesScreen> {
     final s = context.watch<Session>();
     return Scaffold(
       appBar: SnAppBar(title: Text(S.t('Sites & devices')), actions: [
-        SnIconButton(icon: const Icon(Icons.open_in_new_rounded), tooltip: S.t('Set up equipment'), onPressed: () => openWeb(context, S.t('Sites & Wi-Fi'), '/sites')),
+        if (s.can('packages'))
+          SnIconButton(icon: const Icon(Icons.settings_input_antenna_rounded), tooltip: S.t('Set up equipment'), onPressed: () async {
+            await openPage(context, const EquipmentScreen());
+            if (mounted) setState(() => key++);
+          }),
       ]),
       floatingActionButton: s.can('packages')
-          ? SnFab(onPressed: () => rename(null), icon: const Icon(Icons.add_location_alt_outlined), label: Text(S.t('New site')))
+          ? SnFab(onPressed: () => edit(null), icon: const Icon(Icons.add_location_alt_outlined), label: Text(S.t('New site')))
           : null,
       body: Loader<Map<String, dynamic>>(
         reloadKey: key,
@@ -85,7 +77,7 @@ class _SitesScreenState extends State<SitesScreen> {
                               if (site['kind'] != null) Text('${site['kind']}', style: Theme.of(context).textTheme.bodySmall),
                             ]),
                           ),
-                          if (s.can('packages')) SnIconButton(icon: const Icon(Icons.edit_outlined), onPressed: () => rename(site as Map)),
+                          if (s.can('packages')) SnIconButton(icon: const Icon(Icons.edit_outlined), onPressed: () => edit(site as Map)),
                         ]),
                         const SizedBox(height: 12),
                         Row(children: [
@@ -122,7 +114,11 @@ class _SitesScreenState extends State<SitesScreen> {
                 ),
               SectionTitle('${S.t('Devices')} (${devices.length})'),
               if (devices.isEmpty)
-                SnCard(child: EmptyView(icon: Icons.router_outlined, text: S.t('No devices connected yet. Tap ↗ above to set up your Wi-Fi equipment.')))
+                SnCard(child: Column(children: [
+                  EmptyView(icon: Icons.router_outlined, text: S.t('No devices connected yet.')),
+                  if (s.can('packages'))
+                    Padding(padding: const EdgeInsets.only(bottom: 20), child: SnButton(size: SnSize.medium, onPressed: () => openPage(context, const EquipmentScreen()), child: Text(S.t('Set up equipment')))),
+                ]))
               else
                 SnCard(
                   child: Column(children: [
@@ -185,5 +181,92 @@ class _Fig extends StatelessWidget {
             Text(label, style: Theme.of(context).textTheme.labelSmall, maxLines: 1, overflow: TextOverflow.ellipsis),
           ]),
         ),
+      );
+}
+
+class _SiteSheet extends StatefulWidget {
+  const _SiteSheet({this.site});
+  final Map? site;
+
+  @override
+  State<_SiteSheet> createState() => _SiteSheetState();
+}
+
+class _SiteSheetState extends State<_SiteSheet> {
+  final name = TextEditingController(), location = TextEditingController(), wifi = TextEditingController(), password = TextEditingController();
+  bool ready = false, busy = false;
+
+  @override
+  void initState() {
+    super.initState();
+    name.text = '${widget.site?['name'] ?? ''}';
+    load();
+  }
+
+  @override
+  void dispose() {
+    for (final c in [name, location, wifi, password]) {
+      c.dispose();
+    }
+    super.dispose();
+  }
+
+  Future<void> load() async {
+    if (widget.site == null) return setState(() => ready = true);
+    final d = await attempt(context, () => context.read<Session>().api.get('/api/m/equipment'));
+    if (!mounted) return;
+    if (d == null) return Navigator.pop(context);
+    final x = (d['sites'] as List).firstWhere((x) => x['id'] == widget.site!['id'], orElse: () => const {}) as Map;
+    setState(() {
+      location.text = '${x['location'] ?? ''}';
+      wifi.text = '${x['wifi_name'] ?? ''}';
+      password.text = '${x['wifi_password'] ?? ''}';
+      ready = true;
+    });
+  }
+
+  Future<void> save() async {
+    setState(() => busy = true);
+    final api = context.read<Session>().api;
+    final ok = await attempt(context, () async {
+      var id = widget.site?['id'];
+      if (id == null) {
+        final made = await api.post('/api/m/sites', {'name': name.text.trim()});
+        id = made['id'];
+        if (id == null) return made;
+      }
+      return api.post('/api/m/sites/$id/details', {'name': name.text.trim(), 'location': location.text.trim(), 'wifi_ssid': wifi.text.trim(), 'wifi_password': password.text});
+    });
+    if (!mounted) return;
+    setState(() => busy = false);
+    if (ok != null) Navigator.pop(context, true);
+  }
+
+  Future<void> remove() async {
+    if (!await confirm(context, S.t('Delete {name}?', {'name': name.text}), yes: S.t('Delete'), danger: true) || !mounted) return;
+    if (await send(context, '/api/m/sites/${widget.site!['id']}', null, true) && mounted) Navigator.pop(context, true);
+  }
+
+  @override
+  Widget build(BuildContext context) => SingleChildScrollView(
+        padding: EdgeInsets.fromLTRB(20, 0, 20, 20 + MediaQuery.of(context).viewInsets.bottom + MediaQuery.of(context).padding.bottom),
+        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Text(widget.site == null ? S.t('New site') : S.t('Edit site'), style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w800)),
+          const SizedBox(height: 14),
+          if (!ready)
+            const Padding(padding: EdgeInsets.all(40), child: Center(child: SnSpinner()))
+          else ...[
+            SnField(controller: name, autofocus: widget.site == null, textCapitalization: TextCapitalization.words, onChanged: (_) => setState(() {}), decoration: InputDecoration(labelText: S.t('Name'))),
+            const SizedBox(height: 12),
+            SnField(controller: location, textCapitalization: TextCapitalization.words, decoration: InputDecoration(labelText: S.t('Place'), hintText: S.t('e.g. Kariakoo, Dar es Salaam'))),
+            const SizedBox(height: 12),
+            SnField(controller: wifi, decoration: InputDecoration(labelText: S.t('Wi-Fi name guests join'), prefixIcon: const Icon(Icons.wifi_rounded))),
+            const SizedBox(height: 12),
+            SnField(controller: password, autocorrect: false, decoration: InputDecoration(labelText: S.t('Wi-Fi password'), helperText: S.t('Empty: an open Wi-Fi.'), prefixIcon: const Icon(Icons.lock_outline_rounded))),
+            const SizedBox(height: 18),
+            SnButton(loading: busy, onPressed: busy || name.text.trim().isEmpty ? null : save, child: Text(S.t('Save'))),
+            if (widget.site != null) SnButton(variant: SnVariant.ghost, size: SnSize.medium, onPressed: busy ? null : remove, child: Text(S.t('Delete this site'), style: const TextStyle(color: kBad))),
+          ],
+        ]),
       );
 }

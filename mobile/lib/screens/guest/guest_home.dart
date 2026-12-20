@@ -29,7 +29,7 @@ class GuestHome extends StatelessWidget {
             } else if (v == 'theme') {
               s.setThemeMode(s.themeMode == ThemeMode.dark ? ThemeMode.light : ThemeMode.dark);
             } else if (v == 'privacy') {
-              openPrivacy();
+              openPrivacy(context);
             } else if (v == 'delete') {
               askToDeleteAccount(context, guest: true);
             } else if (await confirm(context, S.t('Sign out?'), yes: S.t('Sign out'), danger: true)) {

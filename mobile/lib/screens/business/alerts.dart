@@ -10,7 +10,7 @@ import '../../ui/theme.dart';
 import '../../ui/widgets.dart';
 import 'manage/sites.dart';
 import 'more.dart';
-import 'web_page.dart';
+import 'manage/plan.dart';
 
 (IconData, Color) alertLook(String? kind) => switch (kind) {
       'sale' => (Icons.payments_rounded, kGood),
@@ -35,7 +35,7 @@ void openAlertLink(BuildContext context, String? link) {
     case 'sites':
       push(const SitesScreen());
     case 'billing' when s.can('withdraw'):
-      openWeb(context, S.t('SafeNet plan'), '/billing');
+      push(const PlanScreen());
     case 'dashboard':
       Navigator.popUntil(context, (r) => r.isFirst);
     default:

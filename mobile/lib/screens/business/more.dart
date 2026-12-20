@@ -21,14 +21,30 @@ import 'manage/sms.dart';
 import 'manage/team.dart';
 import 'manage/wallet.dart';
 import 'payment_sheet.dart';
-import 'web_page.dart';
+import 'voucher_print.dart';
+import 'manage/accounts.dart';
+import 'manage/equipment.dart';
+import 'manage/guides.dart';
+import 'manage/logs.dart';
+import 'manage/outage.dart';
+import 'manage/plan.dart';
+import 'manage/portal.dart';
+import 'manage/withdraw.dart';
+import '../../ui/page_bits.dart';
 import '../account_actions.dart';
 import '../../ui/kit.dart';
 import '../../ui/period_bar.dart';
 import '../../ui/phone_bits.dart';
 
-class MoreScreen extends StatelessWidget {
+class MoreScreen extends StatefulWidget {
   const MoreScreen({super.key});
+
+  @override
+  State<MoreScreen> createState() => _MoreScreenState();
+}
+
+class _MoreScreenState extends State<MoreScreen> {
+  String find = '';
 
   @override
   Widget build(BuildContext context) {
@@ -37,7 +53,6 @@ class MoreScreen extends StatelessWidget {
     final user = me['user'] as Map? ?? {};
     final tenant = me['tenant'] as Map? ?? {};
     void push(Widget w) => Navigator.push(context, MaterialPageRoute(builder: (_) => w));
-    void web(String title, String path) => openWeb(context, title, path);
     final admin = s.can('customers');
     final change = s.can('change');
     final reyee = s.sites.where((x) => x['reyee'] == true).toList();
@@ -46,20 +61,20 @@ class MoreScreen extends StatelessWidget {
         if (admin) _Tile(Icons.inventory_2_rounded, S.t('Packages'), kAccent, () => push(const PackagesScreen())),
         if (admin) _Tile(Icons.local_offer_rounded, S.t('Offers'), Colors.pink, () => push(const OffersScreen())),
         if (admin && s.can('sms')) _Tile(Icons.sms_rounded, S.t('SMS to customers'), Colors.teal, () => push(const SmsScreen())),
-        if (admin) _Tile(Icons.healing_rounded, S.t('Outage make-up'), kWarn, () => web(S.t('Make up for an outage'), '/vouchers/outage')),
-        if (change) _Tile(Icons.print_rounded, S.t('Print vouchers'), Colors.blueGrey, () => web(S.t('Print vouchers'), '/vouchers/print')),
+        if (admin) _Tile(Icons.healing_rounded, S.t('Outage make-up'), kWarn, () => push(const OutageScreen())),
+        if (change) _Tile(Icons.print_rounded, S.t('Print vouchers'), Colors.blueGrey, () => showSnSheet<void>(context: context, isScrollControlled: true, builder: (_) => const PrintVouchersSheet())),
       ]),
       (S.t('Money'), [
         _Tile(Icons.receipt_long_rounded, S.t('Payments'), kGood, () => push(const PaymentsScreen())),
         if (s.can('money')) _Tile(Icons.account_balance_wallet_rounded, S.t('Earnings'), kGold, () => push(const EarningsScreen())),
         if (admin && tenant['payment_mode'] == 'platform') _Tile(Icons.savings_rounded, S.t('Wallet'), kGood, () => push(const WalletScreen())),
-        if (s.can('withdraw')) _Tile(Icons.call_made_rounded, S.t('Withdraw'), Colors.green.shade800, () => web(S.t('Withdraw'), '/earnings')),
+        if (s.can('withdraw')) _Tile(Icons.call_made_rounded, S.t('Withdraw'), Colors.green.shade800, () => push(const WithdrawScreen())),
         if (s.can('expenses')) _Tile(Icons.receipt_long_outlined, S.t('Expenses'), kBad, () => push(const ExpensesScreen())),
         if (s.can('expenses')) _Tile(Icons.picture_as_pdf_rounded, S.t('Financial report'), Colors.deepPurple, () => push(const FinanceReportScreen())),
-        _Tile(Icons.bar_chart_rounded, S.t('Reports'), Colors.indigo, () => web(S.t('Reports'), '/accounting')),
       ]),
       (S.t('Network'), [
         _Tile(Icons.hub_rounded, S.t('Sites & devices'), Colors.indigo, () => push(const SitesScreen())),
+        if (admin) _Tile(Icons.settings_input_antenna_rounded, S.t('Equipment'), Colors.blueGrey, () => push(const EquipmentScreen())),
         if (admin && reyee.isNotEmpty)
           _Tile(Icons.router_rounded, S.t('Reyee access points'), kAccent, () async {
             var site = reyee.length == 1 ? reyee.first : reyee.where((x) => x['id'] == s.api.siteId).firstOrNull;
@@ -75,18 +90,21 @@ class MoreScreen extends StatelessWidget {
             if (site != null && context.mounted) push(ReyeeScreen(siteId: site['id'] as int, siteName: '${site['name']}'));
           }),
         if (admin) _Tile(Icons.speed_rounded, S.t('Speed plans'), Colors.orange, () => push(const PlansScreen())),
-        if (change) _Tile(Icons.badge_rounded, S.t('Customer accounts'), Colors.cyan.shade700, () => web(S.t('Accounts (customers)'), '/users')),
-        if (admin) _Tile(Icons.palette_rounded, S.t('Login page'), Colors.deepPurple, () => web(S.t('Login page design'), '/portal')),
-        _Tile(Icons.history_toggle_off_rounded, S.t('Login log'), Colors.brown, () => web(S.t('Login log'), '/auth-logs')),
+        if (change) _Tile(Icons.badge_rounded, S.t('Customer accounts'), Colors.cyan.shade700, () => push(const AccountsScreen())),
+        if (admin) _Tile(Icons.palette_rounded, S.t('Login page'), Colors.deepPurple, () => push(const PortalScreen())),
+        _Tile(Icons.swap_calls_rounded, S.t('Connections'), Colors.indigo, () => push(const SessionsScreen())),
+        if (s.me?['fixed_site'] == null) _Tile(Icons.history_toggle_off_rounded, S.t('Login log'), Colors.brown, () => push(const LoginLogScreen())),
       ]),
       (S.t('Business'), [
         if (admin) _Tile(Icons.groups_rounded, S.t('Team'), Colors.brown, () => push(const TeamScreen())),
         if (admin) _Tile(Icons.tune_rounded, S.t('Settings'), Colors.blueGrey, () => push(const SettingsScreen())),
-        if (s.can('withdraw')) _Tile(Icons.workspace_premium_rounded, S.t('SafeNet plan'), Sn.brand(context), () => web(S.t('SafeNet plan'), '/billing')),
+        if (s.can('withdraw')) _Tile(Icons.workspace_premium_rounded, S.t('SafeNet plan'), Sn.brand(context), () => push(const PlanScreen())),
         _Tile(Icons.notifications_rounded, S.t('Notifications'), kAccent, () => push(const AlertSettingsScreen())),
-        _Tile(Icons.menu_book_rounded, S.t('Setup guides'), Colors.teal.shade700, () => web(S.t('Setup guides'), '/docs')),
+        _Tile(Icons.menu_book_rounded, S.t('Setup guides'), Colors.teal.shade700, () => push(const GuidesScreen())),
       ]),
     ];
+    final plan = tenant['plan'] as Map?;
+    bool hit(_Tile x) => x.label.toLowerCase().contains(find);
     return Scaffold(
       appBar: SnAppBar(
         title: Text(S.t('More')),
@@ -159,20 +177,27 @@ class MoreScreen extends StatelessWidget {
                 ],
               ]),
             ),
-            for (final g in groups)
-              if (g.$2.isNotEmpty) ...[
-                SectionTitle(g.$1),
-                GridView.count(
-                  crossAxisCount: 3,
-                  shrinkWrap: true,
-                  physics: const NeverScrollableScrollPhysics(),
-                  mainAxisSpacing: 10,
-                  crossAxisSpacing: 10,
-                  childAspectRatio: 0.9,
-                  padding: EdgeInsets.zero,
-                  children: g.$2,
+            if (s.can('withdraw') && plan != null && plan['ends'] != null) ...[
+              const SizedBox(height: 12),
+              SnCard(
+                onTap: () => push(const PlanScreen()),
+                child: SnTile(
+                  leading: SnBadge(Icons.workspace_premium_rounded, color: (plan['days_left'] as num? ?? 0) > 5 ? kGold : kBad),
+                  title: Text(plan['state'] == 'trial' ? S.t('Free trial') : S.t('SafeNet plan')),
+                  subtitle: Text(plan['state'] == 'expired' || plan['state'] == 'grace' ? S.t('Time to renew') : S.t('{n} days left', {'n': plan['days_left']})),
+                  trailing: const Icon(Icons.chevron_right_rounded),
                 ),
+              ),
+            ],
+            const SizedBox(height: 14),
+            SearchBox(hint: S.t('Find something'), wait: Duration.zero, onChanged: (v) => setState(() => find = v.toLowerCase())),
+            if (find.isNotEmpty && !groups.any((g) => g.$2.any(hit))) EmptyView(icon: Icons.search_off_rounded, text: S.t('Nothing called that here.')),
+            for (final g in groups)
+              if (g.$2.any(hit)) ...[
+                SectionTitle(g.$1),
+                PairGrid(gap: 10, children: [for (final x in g.$2) if (hit(x)) x]),
               ],
+            if (find.isEmpty) ...[
             SectionTitle(S.t('Language')),
             SnCard(
               child: Padding(
@@ -206,6 +231,7 @@ class MoreScreen extends StatelessWidget {
             SectionTitle(S.t('Account')),
             const AccountActions(),
             const PoweredBy(),
+            ],
           ]),
     );
   }
@@ -220,25 +246,14 @@ class _Tile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => SnCard(
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          onTap: onTap,
-          child: Padding(
-            padding: const EdgeInsets.all(10),
-            child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
-              Container(
-                padding: const EdgeInsets.all(12),
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(colors: [color.withValues(alpha: 0.18), color.withValues(alpha: 0.08)]),
-                  borderRadius: BorderRadius.circular(16),
-                ),
-                child: Icon(icon, color: color, size: 26),
-              ),
-              const SizedBox(height: 8),
-              Text(label, textAlign: TextAlign.center, maxLines: 2, overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 12.5, height: 1.15)),
-            ]),
-          ),
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+          child: Row(children: [
+            SnBadge(icon, color: color, size: 38),
+            const SizedBox(width: 10),
+            Expanded(child: Text(label, maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5, height: 1.2, color: Sn.ink(context)))),
+          ]),
         ),
       );
 }
@@ -392,25 +407,30 @@ class _EarningsScreenState extends State<EarningsScreen> {
                       Text(S.t('{sales} you can withdraw · {deposits} deposited for SMS and your plan',
                           {'sales': money(d['withdrawable'] as num, cur), 'deposits': money(d['deposits_left'] as num, cur)}),
                           style: const TextStyle(color: Colors.white70)),
-                    if (s.can('packages')) ...[
-                      const SizedBox(height: 14),
-                      SnButton.icon(variant: SnVariant.light, size: SnSize.medium,
-                        onPressed: () async {
-                          await Navigator.push(context, MaterialPageRoute(builder: (_) => const WalletScreen()));
-                          reload();
-                        },
-                        icon: const Icon(Icons.add_rounded),
-                        label: Text(S.t('Deposit')),
-                      ),
-                    ],
-                    if (s.can('withdraw')) ...[
-                      const SizedBox(height: 14),
-                      SnButton.icon(variant: SnVariant.light, size: SnSize.medium,
-                        onPressed: () => openWeb(context, S.t('Withdraw'), '/earnings'),
-                        icon: const Icon(Icons.call_made_rounded),
-                        label: Text(S.t('Withdraw')),
-                      ),
-                    ],
+                    if (s.can('packages') || s.can('withdraw')) const SizedBox(height: 14),
+                    Wrap(spacing: 10, runSpacing: 10, children: [
+                      if (s.can('withdraw'))
+                        SnButton.icon(
+                          variant: SnVariant.light,
+                          size: SnSize.medium,
+                          onPressed: () async {
+                            if (await openPage<bool>(context, const WithdrawScreen()) == true) reload();
+                          },
+                          icon: const Icon(Icons.call_made_rounded),
+                          label: Text(S.t('Withdraw')),
+                        ),
+                      if (s.can('packages'))
+                        SnButton.icon(
+                          variant: SnVariant.light,
+                          size: SnSize.medium,
+                          onPressed: () async {
+                            await openPage(context, const WalletScreen());
+                            reload();
+                          },
+                          icon: const Icon(Icons.add_rounded),
+                          label: Text(S.t('Deposit')),
+                        ),
+                    ]),
                   ]),
                 ),
               const SizedBox(height: 12),
@@ -419,14 +439,7 @@ class _EarningsScreenState extends State<EarningsScreen> {
                 padding: const EdgeInsets.fromLTRB(4, 4, 4, 8),
                 child: Text('${d['period']}', style: const TextStyle(fontWeight: FontWeight.w700)),
               ),
-              GridView.count(
-                crossAxisCount: 2,
-                shrinkWrap: true,
-                physics: const NeverScrollableScrollPhysics(),
-                mainAxisSpacing: 12,
-                crossAxisSpacing: 12,
-                childAspectRatio: 1.05,
-                children: [
+              PairGrid(children: [
                   StatTile(icon: Icons.phone_android_rounded, label: S.t('Mobile sales'), value: money(w['gross'] as num, cur), sub: '${w['count']}', color: kAccent),
                   StatTile(icon: Icons.payments_outlined, label: S.t('Cash vouchers'), value: money(w['cash'] as num, cur), color: Colors.teal),
                   StatTile(icon: Icons.trending_up_rounded, label: S.t('Earned'), value: money(w['earned'] as num, cur), color: kGood),

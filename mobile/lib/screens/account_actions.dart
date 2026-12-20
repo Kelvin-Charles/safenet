@@ -1,16 +1,16 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
-import 'package:url_launcher/url_launcher.dart';
 
-import '../core/api.dart';
 import '../core/session.dart';
 import '../core/strings.dart';
 import '../ui/kit.dart';
+import '../ui/page_bits.dart';
+import 'business/manage/guides.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
 
-/// SafeNet's privacy policy, in the browser.
-Future<void> openPrivacy() => launchUrl(Uri.parse('$kServer/privacy${S.lang == 'sw' ? '#sw' : ''}'), mode: LaunchMode.externalApplication);
+/// SafeNet's privacy policy, as a page of the app.
+Future<void> openPrivacy(BuildContext context) => openPage(context, const PrivacyScreen());
 
 /// Ask for the signed-in account and its data to be deleted (the platform team does it within 30 days), then sign out.
 Future<void> askToDeleteAccount(BuildContext context, {required bool guest}) async {
@@ -41,8 +41,8 @@ class AccountActions extends StatelessWidget {
           SnTile(
             leading: const Icon(Icons.privacy_tip_outlined),
             title: Text(S.t('Privacy policy')),
-            trailing: const Icon(Icons.open_in_new_rounded, size: 18),
-            onTap: openPrivacy,
+            trailing: const Icon(Icons.chevron_right_rounded),
+            onTap: () => openPrivacy(context),
           ),
           SnTile(
             leading: const Icon(Icons.person_remove_outlined, color: kBad),

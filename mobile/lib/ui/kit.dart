@@ -279,7 +279,15 @@ class SnTile extends StatelessWidget {
         ),
         if (trailing != null) ...[
           const SizedBox(width: 10),
-          IconTheme.merge(data: IconThemeData(color: Sn.muted(context)), child: DefaultTextStyle.merge(style: TextStyle(color: Sn.ink(context)), child: trailing!)),
+          // the words come first: a wide end shrinks a little instead of squeezing them
+          ConstrainedBox(
+            constraints: BoxConstraints(maxWidth: math.max(96, MediaQuery.sizeOf(context).width * 0.4)),
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              alignment: Alignment.centerRight,
+              child: IconTheme.merge(data: IconThemeData(color: Sn.muted(context)), child: DefaultTextStyle.merge(style: TextStyle(color: Sn.ink(context)), child: trailing!)),
+            ),
+          ),
         ],
       ]),
     );

@@ -4,7 +4,6 @@ import 'package:flutter/material.dart';
 import 'account_actions.dart' show openPrivacy;
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
-import 'package:url_launcher/url_launcher.dart';
 
 import '../core/api.dart';
 import '../core/session.dart';
@@ -116,7 +115,7 @@ class _LoginScreenState extends State<LoginScreen> {
                         child: business ? _BusinessForm(config: config) : _CustomerForm(config: config),
                       ),
                       const PoweredBy(),
-                      Center(child: SnButton(variant: SnVariant.ghost, size: SnSize.small, onPressed: openPrivacy, child: Text(S.t('Privacy policy')))),
+                      Center(child: SnButton(variant: SnVariant.ghost, size: SnSize.small, onPressed: () => openPrivacy(context), child: Text(S.t('Privacy policy')))),
                     ]),
                   ),
                 ]),
@@ -299,7 +298,7 @@ class _BusinessFormState extends State<_BusinessForm> {
           Align(
             alignment: Alignment.centerRight,
             child: SnButton(variant: SnVariant.ghost, size: SnSize.small,
-              onPressed: () => launchUrl(Uri.parse((widget.config['forgot_url'] as String?) ?? '$kServer/forgot'), mode: LaunchMode.externalApplication),
+              onPressed: () => showSnSheet<void>(context: context, isScrollControlled: true, builder: (_) => ForgotSheet(email: user.text.contains('@') ? user.text.trim() : '')),
               child: Text(S.t('Forgot password?')),
             ),
           ),
@@ -515,4 +514,59 @@ class _CustomerFormState extends State<_CustomerForm> {
       ],
     ]);
   }
+}
+
+/// A forgotten password: the email gets a link to choose a new one.
+class ForgotSheet extends StatefulWidget {
+  const ForgotSheet({super.key, this.email = ''});
+  final String email;
+
+  @override
+  State<ForgotSheet> createState() => _ForgotSheetState();
+}
+
+class _ForgotSheetState extends State<ForgotSheet> {
+  late final email = TextEditingController(text: widget.email);
+  bool busy = false;
+  String? error, sent;
+
+  @override
+  void dispose() {
+    email.dispose();
+    super.dispose();
+  }
+
+  Future<void> ask() async {
+    setState(() {
+      busy = true;
+      error = null;
+    });
+    try {
+      final r = await context.read<Session>().api.post('/api/m/forgot', {'email': email.text.trim()});
+      sent = '${r['message']}';
+    } catch (e) {
+      error = '$e';
+    }
+    if (mounted) setState(() => busy = false);
+  }
+
+  @override
+  Widget build(BuildContext context) => SingleChildScrollView(
+        padding: EdgeInsets.fromLTRB(24, 0, 24, 24 + MediaQuery.of(context).viewInsets.bottom + MediaQuery.of(context).padding.bottom),
+        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Icon(sent == null ? Icons.lock_reset_rounded : Icons.mark_email_read_rounded, size: 56, color: sent == null ? kAccent : kGood),
+          const SizedBox(height: 12),
+          Text(sent == null ? S.t('Forgot password?') : S.t('Check your email'), textAlign: TextAlign.center, style: const TextStyle(fontSize: 21, fontWeight: FontWeight.w800)),
+          const SizedBox(height: 8),
+          Text(sent ?? S.t('Write the email of your account. We send you a link to choose a new password.'), textAlign: TextAlign.center, style: const TextStyle(height: 1.45)),
+          const SizedBox(height: 18),
+          if (sent == null) ...[
+            SnField(controller: email, autofocus: true, autocorrect: false, keyboardType: TextInputType.emailAddress, autofillHints: const [AutofillHints.email], onSubmitted: (_) => ask(),
+                decoration: InputDecoration(labelText: S.t('Email'), errorText: error, prefixIcon: const Icon(Icons.mail_outline_rounded))),
+            const SizedBox(height: 16),
+            SnButton(loading: busy, onPressed: busy ? null : ask, child: Text(S.t('Send the link'))),
+          ] else
+            SnButton(onPressed: () => Navigator.pop(context), child: Text(S.t('Done'))),
+        ]),
+      );
 }

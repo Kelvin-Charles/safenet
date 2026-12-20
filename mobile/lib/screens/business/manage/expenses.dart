@@ -7,6 +7,7 @@ import '../../../core/session.dart';
 import '../../../core/strings.dart';
 import '../../../ui/form_bits.dart';
 import '../../../ui/kit.dart';
+import '../../../ui/page_bits.dart';
 import '../../../ui/theme.dart';
 import '../../../ui/widgets.dart';
 import 'finance_report.dart';
@@ -79,14 +80,7 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
                 ]),
               ),
               const SizedBox(height: 8),
-              GridView.count(
-                crossAxisCount: 2,
-                shrinkWrap: true,
-                physics: const NeverScrollableScrollPhysics(),
-                mainAxisSpacing: 12,
-                crossAxisSpacing: 12,
-                childAspectRatio: 1.2,
-                children: [
+              PairGrid(children: [
                   StatTile(icon: Icons.south_west_rounded, label: S.t('Money in'), value: money(t['sales'] as num, cur), color: kGood),
                   StatTile(icon: Icons.receipt_long_rounded, label: S.t('Your expenses'), value: money(t['spent'] as num, cur), color: kBad),
                   StatTile(icon: Icons.percent_rounded, label: S.t('SafeNet fees, SMS and plan'), value: money(t['safenet'] as num, cur), color: kWarn),

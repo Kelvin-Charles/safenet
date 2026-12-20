@@ -1,5 +1,3 @@
-import 'dart:async';
-
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
@@ -10,6 +8,7 @@ import '../../../core/session.dart';
 import '../../../core/strings.dart';
 import '../../../ui/form_bits.dart';
 import '../../../ui/kit.dart';
+import '../../../ui/pin_wait.dart';
 import '../../../ui/theme.dart';
 import '../../../ui/widgets.dart';
 
@@ -47,7 +46,13 @@ class _WalletScreenState extends State<WalletScreen> {
   }
 
   Future<void> wait(Map deposit, Future<void> Function() reload) async {
-    await showSnSheet<void>(context: context, isScrollControlled: true, builder: (_) => _DepositWait(deposit: deposit));
+    final cur = context.read<Session>().currency;
+    await PinWait.show(context, PinWait(
+      path: '/api/m/wallet/deposit/${deposit['reference']}',
+      payment: deposit,
+      paid: (d) => (S.t('Deposit received'), S.t('Your balance is now {amount}.', {'amount': money(d['balance'] as num?, cur)})),
+      late: S.t("If you've paid, your balance will update by itself."),
+    ));
     if (mounted) await reload();
   }
 
@@ -159,91 +164,6 @@ class _WalletScreenState extends State<WalletScreen> {
             ]),
           );
         },
-      ),
-    );
-  }
-}
-
-/// Waiting for the PIN, then how the deposit ended.
-class _DepositWait extends StatefulWidget {
-  const _DepositWait({required this.deposit});
-  final Map deposit;
-
-  @override
-  State<_DepositWait> createState() => _DepositWaitState();
-}
-
-class _DepositWaitState extends State<_DepositWait> {
-  late Map d = widget.deposit;
-  Timer? poll;
-  bool asking = false;
-
-  @override
-  void initState() {
-    super.initState();
-    final end = DateTime.now().add(const Duration(minutes: 5));
-    poll = Timer.periodic(const Duration(seconds: 3), (t) async {
-      if (DateTime.now().isAfter(end)) {
-        t.cancel();
-        if (mounted) setState(() {});
-        return;
-      }
-      if (asking) return;
-      asking = true;
-      try {
-        final r = await context.read<Session>().api.get('/api/m/wallet/deposit/${widget.deposit['reference']}');
-        if (!mounted) return;
-        if (r['status'] != 'pending') {
-          t.cancel();
-          if (r['status'] == 'paid') HapticFeedback.mediumImpact();
-        }
-        setState(() => d = r);
-      } catch (_) {
-      } finally {
-        asking = false;
-      }
-    });
-  }
-
-  @override
-  void dispose() {
-    poll?.cancel();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final status = d['status'];
-    final waiting = status == 'pending';
-    final cur = context.read<Session>().me?['tenant']?['currency'] as String? ?? 'TZS';
-    final (title, text) = switch (status) {
-      'paid' => (S.t('Deposit received'), S.t('Your balance is now {amount}.', {'amount': money(d['balance'] as num?, cur)})),
-      'pending' when poll?.isActive != true => (S.t('Still waiting'), S.t("If you've paid, your balance will update by itself.")),
-      'pending' => (
-          S.t('Enter your PIN on your phone'),
-          S.t('A payment prompt for {amount} was sent to {phone}. Keep this screen open.', {'amount': money(d['pays'] as num, cur), 'phone': localPhone(d['phone'] as String?)})
-        ),
-      'review' => (S.t('Payment needs checking'), S.t('SafeNet is checking this payment.')),
-      _ => (S.t('Payment not completed'), '${d['message'] ?? S.t('Try again')}'),
-    };
-    return SafeArea(
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(24, 8, 24, 24),
-        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          Icon(
-            switch (status) { 'paid' => Icons.check_circle_rounded, 'pending' => Icons.phonelink_ring_rounded, 'review' => Icons.hourglass_top_rounded, _ => Icons.cancel_rounded },
-            size: 72,
-            color: switch (status) { 'paid' => kGood, 'pending' => kAccent, 'review' => kWarn, _ => kBad },
-          ),
-          const SizedBox(height: 14),
-          Text(title, textAlign: TextAlign.center, style: Theme.of(context).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w800)),
-          const SizedBox(height: 8),
-          Text(text, textAlign: TextAlign.center),
-          const SizedBox(height: 18),
-          if (waiting && poll?.isActive == true) const SnProgressBar(),
-          const SizedBox(height: 12),
-          SnButton(variant: waiting ? SnVariant.ghost : SnVariant.primary, onPressed: () => Navigator.pop(context), child: Text(waiting ? S.t('Close') : S.t('Done'))),
-        ]),
       ),
     );
   }

@@ -74,5 +74,7 @@
 	<array>
 		<string>remote-notification</string>
 	</array>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>To choose a logo for the login page your Wi-Fi customers see.</string>
 </dict>
 </plist>
