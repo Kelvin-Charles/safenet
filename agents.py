@@ -29,6 +29,7 @@ bp = Blueprint('agents', __name__)
 A = None                     # the app module (set by init): its helpers, looked up when called so tests can replace them
 
 WELCOME_DAYS = 7             # how long the link to choose the first password works
+TRIAL_EXTRA_DAYS = 7         # an agent can give a customer's free trial this many more days, once
 CUSTOMERS_PER_DAY = 20       # an agent can register this many in a day
 TOO_HIGH = 10                # a price above this many times SafeNet's is taken as a typing mistake
 
@@ -304,20 +305,31 @@ def _customers(agent):
         b = A.billing_state(t)
         soon = b['state'] == 'grace' or (b['days_left'] is not None and b['state'] in ('trial', 'active') and b['days_left'] <= 5)
         rows.append(dict(t=t, owner=owners.get(t.id), b=b, soon=soon, earned=earned.get(t.id) or 0,
-                         price=prices.get(t.billing_plan_id)))
+                         price=prices.get(t.billing_plan_id), act=_activity(t)))
     rows.sort(key=lambda r: (not r['soon'], order.get(r['b']['state'], 4), r['b']['end'] or datetime.max, -r['t'].id))
     return rows
+
+
+SHOW = {'all': ('trial', 'active', 'grace', 'expired', 'suspended', 'complimentary'), 'trial': ('trial',),
+        'paying': ('active', 'complimentary'), 'due': ('grace', 'expired'), 'suspended': ('suspended',)}
 
 
 @bp.route('/agent')
 @agent_required
 def home():
     agent = current_user.agent
-    rows = _customers(agent)
+    all_rows = _customers(agent)
+    counts = {k: sum(r['b']['state'] in v for r in all_rows) for k, v in SHOW.items()}
+    show = request.args.get('show') if request.args.get('show') in SHOW else 'all'
+    q = re.sub(r'\s+', ' ', request.args.get('q') or '').strip()[:64]
+    rows = [r for r in all_rows if r['b']['state'] in SHOW[show] and (not q or q.lower() in ' '.join(
+        x for x in (r['t'].name, r['t'].phone or '', r['owner'].username if r['owner'] else '') if x).lower()
+        or q.replace(' ', '') in (r['t'].phone or '').replace(' ', ''))]
     month = dict(since=A._month_start(), until=None)
     return render_template('agents/home.html', agent=agent, rows=rows, balance=balance(agent.id)[0],
                            month=_sum(profits(agent.id, month), SubscriptionPayment.agent_amount),
-                           paying=sum(r['b']['state'] == 'active' for r in rows), soon=sum(r['soon'] for r in rows),
+                           paying=sum(r['b']['state'] == 'active' for r in all_rows), soon=sum(r['soon'] for r in all_rows),
+                           total=len(all_rows), counts=counts, show=show, q=q,
                            agent_link=A._link('agents.link', code=agent.code),
                            priced=bool(agent.prices), trial_days=A.Config.TRIAL_DAYS)
 
@@ -413,6 +425,124 @@ def new_customer():
     return render_template('agents/customer.html', agent=agent, f=f, errors=errors, trial_days=A.Config.TRIAL_DAYS)
 
 
+def _activity(tenant):
+    """How a customer's Wi-Fi is doing, without its money: sites, guests online now, sales this month, the last sale."""
+    now = datetime.utcnow()
+    sites = A.tenant_sites(tenant.id)
+    online = A._site_filters(tenant.id, None)['sessions'](A.RadAcct.query.filter(
+        A.RadAcct.acctstoptime.is_(None), func.coalesce(A.RadAcct.acctupdatetime, A.RadAcct.acctstarttime)
+        >= now - timedelta(minutes=A.LIVE_STALE_MINUTES))).count()
+    online += sum(len(A.json.loads(x.ruijie_clients)) for x in sites
+                  if x.ruijie_clients and x.ruijie_clients_at and (now - x.ruijie_clients_at).total_seconds() < 300)
+    paid = A.Payment.query.filter(A.Payment.tenant_id == tenant.id, A.Payment.status == 'paid')
+    last = paid.with_entities(func.max(A.Payment.paid_at)).scalar()
+    return {'sites': sites, 'online': online, 'sales_month': paid.filter(A.Payment.paid_at >= A._month_start()).count(),
+            'last_sale': last}
+
+
+def _devices(tenant):
+    """The customer's equipment and whether it is reaching SafeNet."""
+    now, out = datetime.utcnow(), []
+    for gw in A.Gateway.query.filter_by(tenant_id=tenant.id).order_by(A.Gateway.name):
+        out.append({'name': gw.name, 'kind': tr('SafeNet gateway'), 'last': gw.last_seen_at,
+                    'state': A._device_state(gw.last_seen_at, now) if gw.is_active else 'offline'})
+    for r in A.Router.query.filter_by(tenant_id=tenant.id).order_by(A.Router.name):
+        out.append({'name': r.name, 'kind': 'MikroTik' if r.vendor == 'mikrotik' else tr('Router'), 'last': r.last_handshake_at,
+                    'state': A._device_state(r.last_handshake_at, now) if r.is_active else 'offline'})
+    for s in A.tenant_sites(tenant.id):
+        if s.wifidog_enabled:
+            out.append({'name': s.name, 'kind': tr('Access points'), 'last': s.wifidog_seen_at, 'state': A._device_state(s.wifidog_seen_at, now)})
+        if s.ruijie_ready:
+            seen = s.ruijie_clients_at
+            out.append({'name': s.name, 'kind': 'Reyee', 'last': seen,
+                        'state': 'online' if seen and (now - seen).total_seconds() < 900 else 'degraded' if seen else 'offline'})
+        if getattr(s, 'omada_site_id', None):
+            out.append({'name': s.name, 'kind': 'Omada', 'last': None, 'state': None})
+    return out
+
+
+def _mine(tid):
+    return Tenant.query.filter_by(id=tid, agent_id=current_user.agent.id).first_or_404()
+
+
+def can_extend(tenant):
+    """An agent may give more trial days once, to a customer that has never paid."""
+    return (tenant.agent_trial_extended_at is None and tenant.paid_until is None and tenant.status in ('trial', 'active')
+            and A.billing_state(tenant)['state'] in ('trial', 'grace', 'expired')
+            and not SubscriptionPayment.query.filter_by(tenant_id=tenant.id, status='paid').count())
+
+
+@bp.route('/agent/customers/<int:tid>')
+@agent_required
+def customer(tid):
+    agent, tenant = current_user.agent, _mine(tid)
+    owner = Admin.query.filter_by(tenant_id=tenant.id, role='owner').order_by(Admin.id).first()
+    payments = SubscriptionPayment.query.filter_by(tenant_id=tenant.id).order_by(SubscriptionPayment.id.desc()).limit(24).all()
+    earned = _sum(profits(agent.id).filter(SubscriptionPayment.tenant_id == tenant.id), SubscriptionPayment.agent_amount)
+    phone = A._normalize_tz_phone(tenant.phone or '')
+    return render_template('agents/customer_view.html', agent=agent, t=tenant, owner=owner, b=A.billing_state(tenant), whatsapp=phone,
+                           price=prices_for([tenant.billing_plan], agent).get(tenant.billing_plan_id), earned=earned,
+                           payments=payments, act=_activity(tenant), devices=_devices(tenant), can_extend=can_extend(tenant),
+                           extra_days=TRIAL_EXTRA_DAYS, vouchers=A.Voucher.query.filter_by(tenant_id=tenant.id).count())
+
+
+@bp.route('/agent/customers/<int:tid>/remind', methods=['POST'])
+@agent_required
+def remind(tid):
+    """Remind the owner to pay: email and an alert in their app (not more than once a day)."""
+    A._check_csrf()
+    agent, tenant = current_user.agent, _mine(tid)
+    owner = Admin.query.filter_by(tenant_id=tenant.id, role='owner').order_by(Admin.id).first_or_404()
+    b = A.billing_state(tenant)
+    if b['state'] in ('complimentary', 'suspended'):
+        abort(400)
+    if A._rate_limited('agentremind', f'tenant:{tenant.id}', 1, 1440):
+        flash(tr('{business} was reminded today already.', business=tenant.name), 'info')
+        return redirect(url_for('agents.customer', tid=tenant.id))
+    A._rate_hit('agentremind', f'tenant:{tenant.id}')
+    when = b['end'].strftime('%d %b %Y') if b['end'] else ''
+    ended = b['state'] in ('grace', 'expired')
+    who = agent.name
+    A.notify(tenant.id, 'billing', {
+        'en': ('Your SafeNet plan has ended' if ended else 'Time to renew your SafeNet plan',
+               f'{who} reminds you to pay for SafeNet{" (it ended on " + when + ")" if ended and when else " before " + when if when else ""}, '
+               'so your Wi-Fi keeps working.'),
+        'sw': ('Kifurushi chako cha SafeNet kimeisha' if ended else 'Lipia kifurushi chako cha SafeNet',
+               f'{who} anakukumbusha kulipia SafeNet{" (kiliisha " + when + ")" if ended and when else " kabla ya " + when if when else ""}, '
+               'ili Wi-Fi iendelee kufanya kazi.')}, link='billing')
+    A.send_mail(owner.email, f'Renew SafeNet for {tenant.name}',
+                f'{who}, your SafeNet agent, reminds you to pay for SafeNet for {tenant.name}'
+                f'{" (it ended on " + when + ")" if ended and when else " before " + when if when else ""}.\n\n'
+                f'Pay here: {A._link("billing")}\n\nQuestions? Call {who}: {agent.local_phone}\n')
+    db.session.commit()
+    flash(tr('We reminded {business} by email and in their app.', business=tenant.name), 'success')
+    return redirect(url_for('agents.customer', tid=tenant.id))
+
+
+@bp.route('/agent/customers/<int:tid>/extend', methods=['POST'])
+@agent_required
+def extend_trial(tid):
+    """Give a customer who hasn't paid yet more free days, once."""
+    A._check_csrf()
+    agent, tenant = current_user.agent, _mine(tid)
+    if not can_extend(tenant):
+        flash(tr('The trial can be extended once, and only before the first payment.'), 'danger')
+        return redirect(url_for('agents.customer', tid=tenant.id))
+    now = datetime.utcnow()
+    tenant.status = 'trial'
+    tenant.trial_ends_at = max(tenant.trial_ends_at or now, now) + timedelta(days=TRIAL_EXTRA_DAYS)
+    tenant.agent_trial_extended_at = now
+    tenant.billing_notice = None
+    A.refresh_service_until(tenant)
+    A.notify(None, 'platform', (f'Agent {agent.name} extended a trial',
+                                f'{tenant.name}: {TRIAL_EXTRA_DAYS} more days, to {tenant.trial_ends_at:%d %b %Y}.'), people=A._superadmins())
+    db.session.commit()
+    log.info('agent %s extended the trial of tenant %s to %s', agent.id, tenant.id, tenant.trial_ends_at)
+    flash(tr('{business} has {n} more free days, to {date}.', business=tenant.name, n=TRIAL_EXTRA_DAYS,
+             date=tenant.trial_ends_at.strftime('%d %b %Y')), 'success')
+    return redirect(url_for('agents.customer', tid=tenant.id))
+
+
 @bp.route('/agent/customers/<int:tid>/link', methods=['POST'])
 @agent_required
 def resend_link(tid):
@@ -430,7 +560,7 @@ def resend_link(tid):
             flash(tr('The email could not be sent. Please try again later.'), 'danger')
         else:
             flash(tr('We sent the link again to {email}.', email=owner.email), 'success')
-    return redirect(url_for('agents.home'))
+    return redirect(request.form.get('back') == 'customer' and url_for('agents.customer', tid=tenant.id) or url_for('agents.home'))
 
 
 @bp.route('/agent/earnings')

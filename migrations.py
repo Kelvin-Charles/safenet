@@ -94,6 +94,7 @@ def run():
     # Agents (their tables are new: db.create_all makes them)
     _add_column('admins', 'agent_id', 'INTEGER NULL')
     _add_column('tenants', 'agent_id', 'INTEGER NULL')
+    _add_column('tenants', 'agent_trial_extended_at', 'DATETIME NULL')
     _add_column('subscription_payments', 'agent_id', 'INTEGER NULL')
     _add_column('subscription_payments', 'agent_amount', 'NUMERIC(10, 2) NOT NULL DEFAULT 0')
     for table in ('admins', 'tenants', 'subscription_payments'):

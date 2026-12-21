@@ -1,0 +1,103 @@
+{% extends "base.html" %}
+{% from "_copy.html" import copy with context %}
+{% from "agents/_state.html" import state with context %}
+
+{% block title %}{{ t.name }} - {{ app_name }}{% endblock %}
+{% block page_title %}{{ t.name }}{% endblock %}
+
+{% block content %}
+<p><a href="{{ url_for('agents.home') }}"><i class="bi bi-arrow-left"></i> {{ _('My customers') }}</a></p>
+
+<div class="row">
+    <div class="col-md-3 col-6 mb-3"><div class="stat-card"><div class="stat-value">{{ state(b) }}</div><div class="stat-label">{{ _('SafeNet plan') }}{% if price %}: {{ t.billing_plan.name }} · {{ '{:,.0f}'.format(price.monthly) }} {{ _('/mo') }}{% endif %}</div></div></div>
+    <div class="col-md-3 col-6 mb-3"><div class="stat-card"><div class="stat-value text-success">{{ '{:,.0f}'.format(earned) }}</div><div class="stat-label">{{ _('TZS your profit from them') }}</div></div></div>
+    <div class="col-md-3 col-6 mb-3"><div class="stat-card"><div class="stat-value">{{ act.online }}</div><div class="stat-label">{{ _('Guests online now') }}</div></div></div>
+    <div class="col-md-3 col-6 mb-3"><div class="stat-card"><div class="stat-value">{{ act.sales_month }}</div><div class="stat-label">{{ _('Guest sales this month') }}{% if act.last_sale %} · {{ _('last {date}', date=act.last_sale|local('%d %b %H:%M')) }}{% endif %}</div></div></div>
+</div>
+
+<div class="row">
+<div class="col-lg-6">
+<div class="card mb-3">
+    <div class="card-header"><i class="bi bi-person-lines-fill"></i> {{ _('Owner') }}</div>
+    <div class="card-body">
+        <table class="table table-sm mb-0">
+            {% if owner %}<tr><th>{{ _('Username') }}</th><td>{{ owner.username }}</td></tr>
+            <tr><th>{{ _('Email') }}</th><td>{{ owner.email }} {% if owner.email_verified_at %}<span class="badge bg-success">{{ _('Account opened') }}</span>{% else %}<span class="badge bg-warning text-dark">{{ _('Has not opened the account yet.') }}</span>{% endif %}</td></tr>{% endif %}
+            <tr><th>{{ _('Phone') }}</th><td>{% if t.phone %}<a href="tel:{{ t.phone }}">{{ t.phone }}</a>{{ copy(t.phone) }} {% if whatsapp %}<a class="ms-1 text-success" target="_blank" rel="noopener" href="https://wa.me/{{ whatsapp }}" title="WhatsApp"><i class="bi bi-whatsapp"></i></a>{% endif %}{% else %}-{% endif %}</td></tr>
+            <tr><th>{{ _('Customer since') }}</th><td>{{ t.created_at|local('%d %b %Y') }}</td></tr>
+            <tr><th>{{ _('Plan ends') }}</th><td>{{ b.end|local('%d %b %Y') if b.end else '-' }}</td></tr>
+        </table>
+    </div>
+</div>
+
+<div class="card mb-3">
+    <div class="card-header"><i class="bi bi-lightning"></i> {{ _('What you can do') }}</div>
+    <div class="card-body d-flex flex-column gap-2">
+        {% if b.state not in ('complimentary', 'suspended') %}
+        <form method="POST" action="{{ url_for('agents.remind', tid=t.id) }}">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <button class="btn btn-primary" type="submit"><i class="bi bi-bell"></i> {{ _('Remind them to pay') }}</button>
+            <small class="text-muted d-block">{{ _('By email and in their SafeNet app, with the link to pay. Once a day at most.') }}</small>
+        </form>
+        {% endif %}
+        {% if can_extend %}
+        <form method="POST" action="{{ url_for('agents.extend_trial', tid=t.id) }}" onsubmit="return confirm('{{ _('Give {business} {n} more free days? You can do this only once.', business=t.name, n=extra_days)|e }}');">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <button class="btn btn-outline-primary" type="submit"><i class="bi bi-calendar-plus"></i> {{ _('Give {n} more free days', n=extra_days) }}</button>
+            <small class="text-muted d-block">{{ _('Once per customer, before their first payment.') }}</small>
+        </form>
+        {% elif t.agent_trial_extended_at %}
+        <small class="text-muted">{{ _('You gave them more free days on {date}.', date=t.agent_trial_extended_at|local('%d %b %Y')) }}</small>
+        {% endif %}
+        {% if owner and not owner.email_verified_at %}
+        <form method="POST" action="{{ url_for('agents.resend_link', tid=t.id) }}">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="back" value="customer">
+            <button class="btn btn-outline-secondary" type="submit"><i class="bi bi-envelope"></i> {{ _('Send the link again') }}</button>
+        </form>
+        {% endif %}
+        <small class="text-muted"><i class="bi bi-shield-lock"></i> {{ _("For their safety you can't open their account, see their money or change their phone. SafeNet support can help with those.") }}</small>
+    </div>
+</div>
+</div>
+
+<div class="col-lg-6">
+<div class="card mb-3">
+    <div class="card-header"><i class="bi bi-geo-alt"></i> {{ _('Sites and equipment') }}</div>
+    <div class="card-body">
+        <p class="mb-2">{{ _('{n} sites', n=act.sites|length) }}: {{ act.sites|map(attribute='name')|join(', ') }} · {{ _('{n} vouchers made', n=vouchers) }}</p>
+        {% if devices %}
+        <table class="table table-sm align-middle mb-0">
+            {% for d in devices %}
+            <tr><td>{{ d.name }}<small class="text-muted d-block">{{ d.kind }}</small></td>
+                <td class="text-end">{% if d.state == 'online' %}<span class="badge bg-success">{{ _('Online') }}</span>
+                    {% elif d.state == 'degraded' %}<span class="badge bg-warning text-dark">{{ _('Not heard from lately') }}</span>
+                    {% elif d.state == 'offline' %}<span class="badge bg-danger">{{ _('Offline') }}</span>{% endif %}
+                    {% if d.last %}<small class="text-muted d-block">{{ d.last|local('%d %b %H:%M') }}</small>{% endif %}</td></tr>
+            {% endfor %}
+        </table>
+        {% else %}
+        <p class="text-muted mb-0">{{ _('No equipment connected yet. Help them follow the setup guide for their Wi-Fi.') }} <a href="{{ url_for('docs') }}" target="_blank" rel="noopener">{{ _('Setup guides') }}</a></p>
+        {% endif %}
+    </div>
+</div>
+
+<div class="card mb-3">
+    <div class="card-header"><i class="bi bi-receipt"></i> {{ _('SafeNet plan payments') }}</div>
+    <div class="card-body">
+        {% if payments %}
+        <div class="table-responsive"><table class="table table-sm mb-0">
+            <thead><tr><th>{{ _('Date') }}</th><th>{{ _('Plan') }}</th><th class="text-end">{{ _('Paid') }}</th><th class="text-end">{{ _('Your profit') }}</th></tr></thead>
+            {% for p in payments %}
+            <tr class="{{ 'text-muted' if p.status != 'paid' }}"><td>{{ (p.paid_at or p.created_at)|local('%d %b %Y') }}{% if p.status != 'paid' %} <span class="badge bg-secondary">{{ {'pending': _('Waiting'), 'failed': _('Failed'), 'review': _('Checking')}.get(p.status, p.status) }}</span>{% endif %}</td>
+                <td>{{ p.plan_name or '-' }} · {{ _('{n} months', n=p.months) if p.months != 1 else _('1 month') }}</td>
+                <td class="text-end">{{ '{:,.0f}'.format(p.amount) }}</td><td class="text-end">{{ '{:,.0f}'.format(p.agent_amount) if p.status == 'paid' else '-' }}</td></tr>
+            {% endfor %}
+        </table></div>
+        {% else %}
+        <p class="text-muted mb-0">{{ _('No payments yet.') }}</p>
+        {% endif %}
+    </div>
+</div>
+</div>
+</div>
+{% endblock %}

@@ -35,14 +35,29 @@
     <div class="card-header d-flex justify-content-between align-items-center"><span><i class="bi bi-people"></i> {{ _('My customers') }}</span>
         <a href="{{ url_for('agents.new_customer') }}" class="btn btn-sm btn-primary"><i class="bi bi-person-plus"></i> {{ _('Register a customer') }}</a></div>
     <div class="card-body">
+        {% if total %}
+        <form method="GET" class="d-flex flex-wrap gap-2 mb-3 align-items-center">
+            <div class="btn-group btn-group-sm flex-wrap" role="group">
+                {% for key, label in [('all', _('All')), ('trial', _('Free trial')), ('paying', _('Paying')), ('due', _('Payment due')), ('suspended', _('Suspended'))] %}
+                {% if key == 'all' or counts[key] %}<a class="btn {{ 'btn-primary' if show == key else 'btn-outline-primary' }}" href="{{ url_for('agents.home', show=key, q=q or None) }}">{{ label }} <span class="badge {{ 'bg-light text-dark' if show == key else 'bg-secondary' }}">{{ total if key == 'all' else counts[key] }}</span></a>{% endif %}
+                {% endfor %}
+            </div>
+            <input type="hidden" name="show" value="{{ show }}">
+            <div class="input-group input-group-sm" style="max-width: 280px">
+                <input class="form-control" name="q" value="{{ q }}" placeholder="{{ _('Search name, phone or username') }}" aria-label="{{ _('Search') }}">
+                <button class="btn btn-outline-secondary" type="submit"><i class="bi bi-search"></i></button>
+            </div>
+            {% if q %}<a class="small" href="{{ url_for('agents.home', show=show) }}">{{ _('Clear') }}</a>{% endif %}
+        </form>
+        {% endif %}
         {% if rows %}
         <div class="table-responsive">
             <table class="table align-middle mb-0">
-                <thead><tr><th>{{ _('Business') }}</th><th>{{ _('Phone') }}</th><th>{{ _('SafeNet plan') }}</th><th>{{ _('Status') }}</th><th class="text-end">{{ _('Your profit') }}</th></tr></thead>
+                <thead><tr><th>{{ _('Business') }}</th><th>{{ _('Phone') }}</th><th>{{ _('SafeNet plan') }}</th><th>{{ _('Status') }}</th><th>{{ _('Wi-Fi') }}</th><th class="text-end">{{ _('Your profit') }}</th><th></th></tr></thead>
                 <tbody>
                 {% for r in rows %}
                 <tr {% if r.soon %}class="table-warning"{% endif %}>
-                    <td><strong>{{ r.t.name }}</strong><small class="text-muted d-block">{{ _('since {date}', date=r.t.created_at|local('%d %b %Y')) }}{% if r.owner %} · {{ r.owner.username }}{% endif %}</small>
+                    <td><a href="{{ url_for('agents.customer', tid=r.t.id) }}"><strong>{{ r.t.name }}</strong></a><small class="text-muted d-block">{{ _('since {date}', date=r.t.created_at|local('%d %b %Y')) }}{% if r.owner %} · {{ r.owner.username }}{% endif %}</small>
                         {% if r.owner and not r.owner.email_verified_at %}<form method="POST" action="{{ url_for('agents.resend_link', tid=r.t.id) }}" class="d-inline keep">
                             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                             <small class="text-danger">{{ _('Has not opened the account yet.') }}</small>
@@ -50,12 +65,17 @@
                     <td class="text-nowrap">{% if r.t.phone %}<a href="tel:{{ r.t.phone }}">{{ r.t.phone }}</a>{{ copy(r.t.phone) }}{% else %}-{% endif %}</td>
                     <td>{% if r.price %}{{ r.t.billing_plan.name }}<small class="text-muted d-block">{{ '{:,.0f}'.format(r.price.monthly) }} {{ _('/mo') }}</small>{% else %}<span class="text-muted">{{ _('none yet') }}</span>{% endif %}</td>
                     <td>{{ state(r.b) }}</td>
+                    <td class="small text-nowrap">{{ _('{n} sites', n=r.act.sites|length) }} · {{ _('{n} online', n=r.act.online) }}
+                        <span class="text-muted d-block">{{ _('last sale {date}', date=r.act.last_sale|local('%d %b')) if r.act.last_sale else _('no sales yet') }}</span></td>
                     <td class="text-end">{{ '{:,.0f}'.format(r.earned) }}</td>
+                    <td class="text-end"><a class="btn btn-sm btn-outline-primary" href="{{ url_for('agents.customer', tid=r.t.id) }}">{{ _('Open') }}</a></td>
                 </tr>
                 {% endfor %}
                 </tbody>
             </table>
         </div>
+        {% elif total %}
+        <p class="text-muted mb-0">{{ _('No customers match.') }}</p>
         {% else %}
         <p class="text-muted mb-2">{{ _('No customers yet. Share your link, or register a business yourself: it starts with a {n}-day free trial.', n=trial_days) }}</p>
         {% endif %}

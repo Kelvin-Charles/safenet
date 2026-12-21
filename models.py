@@ -25,6 +25,7 @@ class Tenant(db.Model):
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
     agent_id = db.Column(db.Integer, db.ForeignKey('agents.id', ondelete='SET NULL'), index=True)   # who brought it: their plan prices apply
     agent = db.relationship('Agent', backref='tenants')
+    agent_trial_extended_at = db.Column(db.DateTime)      # the agent gave its free trial more days (once)
     # Package sales: 'platform' = paid into the platform's ClickPesa, tenant withdraws
     # its balance; 'own' = paid straight into the tenant's ClickPesa account.
     payment_mode = db.Column(db.String(16), nullable=False, default='platform')
