@@ -10,6 +10,15 @@
     <div class="col-md-3 col-6 mb-3"><div class="stat-card"><div class="stat-value">{{ tenants|selectattr('status', 'equalto', 'active')|list|length }}</div><div class="stat-label">Active</div></div></div>
     <div class="col-md-3 col-6 mb-3"><div class="stat-card"><div class="stat-value">{{ tenants|selectattr('status', 'equalto', 'suspended')|list|length }}</div><div class="stat-label">Suspended</div></div></div>
 </div>
+{% for cur, t in totals|dictsort %}
+<div class="row mb-4" id="money-{{ cur }}">
+    <div class="col-md-4 col-12 mb-3"><div class="stat-card" title="Every business's balance added up: money SafeNet holds for them (sales collected minus withdrawals, SMS and plans paid from it, plus deposits)">
+        <div class="stat-value text-success">{{ cur }} {{ '{:,.0f}'.format(t.held) }}</div>
+        <div class="stat-label">All tenants hold in the platform · {{ t.with_money }} with money{% if t.owing %} · {{ cur }} {{ '{:,.0f}'.format(t.owing) }} owed to SafeNet{% endif %}</div></div></div>
+    <div class="col-md-4 col-6 mb-3"><div class="stat-card"><div class="stat-value">{{ cur }} {{ '{:,.0f}'.format(t.sales) }}</div><div class="stat-label">All tenants' sales (paid)</div></div></div>
+    <div class="col-md-4 col-6 mb-3"><div class="stat-card"><div class="stat-value">{{ cur }} {{ '{:,.0f}'.format(t.held - t.owing) }}</div><div class="stat-label">Net balance (held minus owed)</div></div></div>
+</div>
+{% endfor %}
 {% if my_business %}
 <div class="card mb-4 border-primary" id="separate">
     <div class="card-header"><i class="bi bi-person-gear"></i> Your login is both the platform and the business "{{ my_business.name }}"</div>

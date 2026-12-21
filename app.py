@@ -9076,10 +9076,21 @@ def platform_tenants():
                    .filter(Payment.status == 'paid').group_by(Payment.tenant_id).all())
     owners = {a.tenant_id: a for a in Admin.query.filter_by(role='owner').order_by(Admin.id.desc())}
     mine = db.session.get(Tenant, current_user.tenant_id) if current_user.tenant_id and not session.get('impersonator_id') else None
-    return render_template('platform/tenants.html', my_business=mine, tenants=tenants, users=count(RadUser),
+    balances = {t.id: tenant_balance(t.id)[0] for t in tenants}
+    totals = {}            # per currency: what all businesses hold with SafeNet, and their sales
+    for t in tenants:
+        row = totals.setdefault(t.currency or 'TZS', {'held': Decimal(0), 'owing': Decimal(0), 'with_money': 0, 'sales': Decimal(0)})
+        b = balances[t.id]
+        if b > 0:
+            row['held'] += b
+            row['with_money'] += 1
+        elif b < 0:
+            row['owing'] += -b
+        row['sales'] += Decimal(str(revenue.get(t.id, 0)))
+    return render_template('platform/tenants.html', my_business=mine, tenants=tenants, users=count(RadUser), totals=totals,
                            vouchers=count(Voucher), gateways=count(Gateway), nas=count(Nas),
                            revenue=revenue, owners=owners, now=datetime.utcnow(),
-                           default_fee=Config.PLATFORM_FEE_PERCENT, balances={t.id: tenant_balance(t.id)[0] for t in tenants},
+                           default_fee=Config.PLATFORM_FEE_PERCENT, balances=balances,
                            billing_of=billing_state)
 
 
