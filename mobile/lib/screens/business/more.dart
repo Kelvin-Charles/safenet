@@ -29,6 +29,7 @@ import 'manage/logs.dart';
 import 'manage/outage.dart';
 import 'manage/plan.dart';
 import 'manage/portal.dart';
+import 'manage/profile.dart';
 import 'manage/withdraw.dart';
 import '../../ui/page_bits.dart';
 import '../account_actions.dart';
@@ -229,6 +230,16 @@ class _MoreScreenState extends State<MoreScreen> {
               ),
             ),
             SectionTitle(S.t('Account')),
+            SnCard(
+              onTap: () => push(const ProfileScreen()),
+              child: SnTile(
+                leading: const SnBadge(Icons.manage_accounts_rounded, color: kAccent),
+                title: Text(S.t('My profile')),
+                subtitle: Text(S.t('Username, password and email')),
+                trailing: const Icon(Icons.chevron_right_rounded),
+              ),
+            ),
+            const SizedBox(height: 10),
             const AccountActions(),
             const PoweredBy(),
             ],

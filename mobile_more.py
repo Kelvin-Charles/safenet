@@ -1040,3 +1040,49 @@ def forgot():
         return _err(tr('Enter a valid email address.'), 400)
     _, message, _ = _web(A.forgot_password, {'email': email})
     return jsonify(ok=True, message=message or tr('If an account uses that email, we sent a reset link.'))
+
+
+# ---------------------------------------------------------------- my profile (myprofile.py has the rules)
+def _profile_json(me):
+    return {'username': me.username, 'email': me.email, 'language': me.language or 'en', 'role': me.role,
+            'business': me.tenant.name if me.tenant else None, 'created': _iso(me.created_at), 'last_login': _iso(me.last_login),
+            'acting': bool(session.get('impersonator_id'))}
+
+
+@bp.route('/api/m/profile')
+def profile():
+    return jsonify(profile=_profile_json(_need_login()))
+
+
+@bp.route('/api/m/profile', methods=['POST'])
+def profile_save():
+    import myprofile
+    me, d = _need_login(), _body()
+    problem = myprofile.change_username(me, str(d.get('username') or me.username)[:64])
+    if problem:
+        return _err(problem, 400)
+    if d.get('language') in A.i18n.LANGS and d['language'] != me.language:
+        me.language = d['language']
+        db.session.commit()
+    return jsonify(ok=True, message=tr('Profile saved.'), profile=_profile_json(me))
+
+
+@bp.route('/api/m/profile/password', methods=['POST'])
+def profile_password():
+    import myprofile
+    me, d = _need_login(), _body()
+    problem = myprofile.change_password(me, str(d.get('current') or '')[:200], str(d.get('new') or '')[:200])
+    if problem:
+        return _err(problem, 400)
+    # the old token stops working (it carries a key of the old password): this phone gets a new one
+    return jsonify(ok=True, message=tr('Password changed. Other phones and computers were signed out.'), token=M._business_token(me))
+
+
+@bp.route('/api/m/profile/email', methods=['POST'])
+def profile_email():
+    import myprofile
+    me, d = _need_login(), _body()
+    problem, message = myprofile.ask_email_change(me, str(d.get('email') or ''), str(d.get('password') or '')[:200])
+    if problem:
+        return _err(problem, 400)
+    return jsonify(ok=True, message=message)

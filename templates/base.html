@@ -318,6 +318,7 @@
             {% endif %}
             <a class="nav-link" href="{{ url_for('docs') }}" target="_blank" rel="noopener"><i class="bi bi-journal-text"></i> {{ _('Setup guides') }}</a>
             <hr style="border-color: #2E3B76; opacity: 1; margin: 1rem 0;">
+            {{ link(['profile.page'], url_for('profile.page'), 'bi-person-gear', _('My profile')) }}
             <a class="nav-link" href="{{ url_for('logout') }}">
                 <i class="bi bi-box-arrow-right"></i> {{ _('Logout') }}
             </a>
@@ -363,7 +364,7 @@
                     <input type="hidden" name="next" value="{{ request.full_path if request.method == 'GET' else '' }}">
                     <button class="site-btn" type="submit" name="lang" value="{{ 'en' if lang == 'sw' else 'sw' }}" title="{{ _('Change language') }}"><i class="bi bi-translate"></i> {{ 'English' if lang == 'sw' else 'Kiswahili' }}</button>
                 </form>
-                <span class="text-muted who"><i class="bi bi-person-circle"></i> {{ current_user.username }}</span>
+                <a class="text-muted who text-decoration-none" href="{{ url_for('profile.page') }}" title="{{ _('My profile') }}"><i class="bi bi-person-circle"></i> {{ current_user.username }}</a>
             </div>
         </div>
         {% endif %}

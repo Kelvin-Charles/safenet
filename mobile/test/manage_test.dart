@@ -7,10 +7,12 @@ import 'package:safenet_app/core/session.dart';
 import 'package:safenet_app/core/strings.dart';
 import 'package:safenet_app/screens/business/live.dart';
 import 'package:safenet_app/screens/business/manage/mikrotik.dart';
+import 'package:safenet_app/screens/business/manage/profile.dart';
 import 'package:safenet_app/screens/business/manage/reyee.dart';
 import 'package:safenet_app/screens/business/manage/wallet.dart';
 import 'package:safenet_app/screens/business/more.dart';
 import 'package:safenet_app/screens/business/vouchers.dart';
+import 'package:safenet_app/ui/kit.dart';
 import 'package:safenet_app/ui/period_bar.dart';
 
 class FakeApi extends Api {
@@ -67,6 +69,9 @@ class FakeApi extends Api {
         'events': [], 'reyee': [{'id': 18, 'name': 'Volcano Site'}],
       };
     }
+    if (path == '/api/m/profile') {
+      return {'profile': {'username': 'owner', 'email': 'owner@volcano.tz', 'role': 'owner', 'business': 'Volcano', 'language': 'en'}};
+    }
     if (path == '/api/m/wallet') {
       return {'platform': true, 'ready': true, 'currency': 'TZS', 'balance': 10000.0, 'unspent': 3000.0, 'least': 1000, 'most': 1000000, 'sms_price': 30.0,
         'phone': '0684 000 111', 'fee_percent': 2.5,
@@ -87,6 +92,7 @@ class FakeApi extends Api {
   @override
   Future<Map<String, dynamic>> post(String path, [Map<String, dynamic>? body]) async {
     posts.add((path, body));
+    if (path == '/api/m/profile/password') return {'ok': true, 'message': 'Password changed.', 'token': 'new-token'};
     if (path.startsWith('/api/m/payments/')) return {'id': 3, 'reference': 'SN3', 'phone': '255712765210', 'package': 'Month', 'amount': 700.0, 'status': 'pending', 'created': '2026-12-16T09:00:00Z'};
     return {'ok': true, 'message': 'Done', 'reference': 'DP1', 'status': 'pending', 'pays': 5129, 'phone': '255684000111'};
   }
@@ -168,6 +174,40 @@ void main() {
     await show(t, const MoreScreen());
     expect(find.text('Wallet'), findsOneWidget);
     expect(find.text('Reyee access points'), findsOneWidget);
+  });
+
+  testWidgets('My profile: username, password with a new token, email link', (t) async {
+    final s = await show(t, const ProfileScreen());
+    for (final x in ['owner', 'Owner · Volcano', 'Change password', 'Change email']) {
+      expect(find.text(x), findsWidgets, reason: x);
+    }
+    await t.enterText(find.byType(TextField).first, 'mama');
+    await t.tap(find.text('Save'));
+    await t.pump(const Duration(milliseconds: 500));
+    expect(s.api.posts.last.$1, '/api/m/profile');
+    expect(s.api.posts.last.$2, {'username': 'mama'});
+    await t.tap(find.text('Change password'));
+    await t.pump(const Duration(milliseconds: 500));
+    final fields = find.descendant(of: find.byType(SnDialog), matching: find.byType(TextField));
+    await t.enterText(fields.at(0), 'old-pass-1');
+    await t.enterText(fields.at(1), 'new-pass-1');
+    await t.enterText(fields.at(2), 'new-pass-1');
+    await t.tap(find.text('Change'));
+    await t.pump(const Duration(milliseconds: 500));
+    expect(s.api.posts.last.$1, '/api/m/profile/password');
+    expect(s.api.posts.last.$2, {'current': 'old-pass-1', 'new': 'new-pass-1'});
+    expect(s.api.token, 'new-token');
+    await t.pump(const Duration(seconds: 6));
+    await t.tap(find.text('Change email'));
+    await t.pump(const Duration(milliseconds: 500));
+    final mail = find.descendant(of: find.byType(SnDialog), matching: find.byType(TextField));
+    await t.enterText(mail.at(0), 'new@volcano.tz');
+    await t.enterText(mail.at(1), 'new-pass-1');
+    await t.tap(find.text('Send the link'));
+    await t.pump(const Duration(milliseconds: 500));
+    expect(s.api.posts.last.$1, '/api/m/profile/email');
+    expect(s.api.posts.last.$2, {'email': 'new@volcano.tz', 'password': 'new-pass-1'});
+    await t.pump(const Duration(seconds: 6));
   });
 
   testWidgets('Payments: a period, its totals, and more of them', (t) async {

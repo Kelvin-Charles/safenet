@@ -832,5 +832,23 @@ class S {
     'Write the email of your account. We send you a link to choose a new password.': 'Andika barua pepe ya akaunti yako. Tutakutumia kiungo cha kuchagua nenosiri jipya.',
     'Send the link': 'Tuma kiungo',
     'Loading': 'Inapakia',
+    // my profile
+    'My profile': 'Wasifu wangu',
+    'Username, password and email': 'Jina, nenosiri na barua pepe',
+    'Change password': 'Badilisha nenosiri',
+    'Current password': 'Nenosiri la sasa',
+    'Confirm password': 'Thibitisha nenosiri',
+    'Other phones and computers signed in to your account are signed out.': 'Simu na kompyuta nyingine zilizoingia kwenye akaunti yako zitatolewa.',
+    'Passwords do not match.': 'Manenosiri hayalingani.',
+    'Change email': 'Badilisha barua pepe',
+    'New email': 'Barua pepe mpya',
+    'Your password': 'Nenosiri lako',
+    'We send a link to the new email. It changes when you open the link.': 'Tutatuma kiungo kwa barua pepe mpya. Itabadilika ukifungua kiungo.',
+    'Owner': 'Mmiliki',
+    'Admin': 'Msimamizi',
+    'Staff': 'Mfanyakazi',
+    'Partner (view only)': 'Mbia (kuangalia tu)',
+    'Your details': 'Taarifa zako',
+    'You log in with it, or with your email.': 'Unaingia kwa jina hili, au kwa barua pepe yako.',
 };
 }

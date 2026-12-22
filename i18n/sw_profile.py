@@ -1,0 +1,42 @@
+"""Kiswahili for My profile (myprofile.py, templates/profile.html): each person's own login."""
+SW = {
+    'Your password was changed, so please log in again.': 'Nenosiri lako lilibadilishwa, tafadhali ingia tena.',
+    'Your current password is not right.': 'Nenosiri lako la sasa si sahihi.',
+    'The new password needs at least 8 characters.': 'Nenosiri jipya linahitaji angalau herufi 8.',
+    'The new password is the same as the old one.': 'Nenosiri jipya ni sawa na la zamani.',
+    'That is already your email.': 'Hiyo tayari ni barua pepe yako.',
+    'Too many emails. Please try again in an hour.': 'Barua pepe nyingi mno. Jaribu tena baada ya saa moja.',
+    'We sent a link to {email}. Your email changes when you open it.': 'Tumetuma kiungo kwa {email}. Barua pepe yako itabadilika ukikifungua.',
+    'That link has expired. Ask for a new one in My profile.': 'Muda wa kiungo hicho umeisha. Omba kipya kwenye Wasifu wangu.',
+    'That link has already been used.': 'Kiungo hicho tayari kimetumika.',
+    'Email changed to {email}.': 'Barua pepe imebadilishwa kuwa {email}.',
+    'You are acting as this owner. They change their own login.': 'Unatumia akaunti ya mmiliki huyu. Yeye ndiye hubadilisha taarifa zake za kuingia.',
+    'Profile saved.': 'Wasifu umehifadhiwa.',
+    'Password changed. Other phones and computers were signed out.': 'Nenosiri limebadilishwa. Simu na kompyuta nyingine zimetolewa.',
+    'Platform admin': 'Msimamizi wa jukwaa',
+    'Partner (view only)': 'Mbia (kuangalia tu)',
+    'My profile': 'Wasifu wangu',
+    'Your details': 'Taarifa zako',
+    'You log in with it, or with your email.': 'Unaingia kwa jina hili, au kwa barua pepe yako.',
+    'Your name': 'Jina lako',
+    'Language': 'Lugha',
+    'Change password': 'Badilisha nenosiri',
+    'Current password': 'Nenosiri la sasa',
+    'Other phones and computers signed in to your account are signed out, and the app asks for the new password.':
+        'Simu na kompyuta nyingine zilizoingia kwenye akaunti yako zitatolewa, na programu itaomba nenosiri jipya.',
+    'Now:': 'Sasa:',
+    'New email': 'Barua pepe mpya',
+    'We send a link to the new email. It changes when you open the link; until then you keep using this one.':
+        'Tutatuma kiungo kwa barua pepe mpya. Itabadilika ukifungua kiungo; mpaka hapo utaendelea kutumia hii.',
+    'Send the link': 'Tuma kiungo',
+    'Role:': 'Nafasi:',
+    'Business:': 'Biashara:',
+    'Member since:': 'Mwanachama tangu:',
+    'Last login:': 'Aliingia mwisho:',
+    'Profit phone': 'Simu ya faida',
+    'Your profit is sent to this number. To change it, call SafeNet: we check it is you first.':
+        'Faida yako hutumwa kwa namba hii. Kuibadilisha, piga simu SafeNet: tutahakikisha kwanza ni wewe.',
+    'The business name and phone are in': 'Jina na simu ya biashara viko kwenye',
+    'To delete your account, write to SafeNet or use Delete my account in the app.':
+        'Kufuta akaunti yako, iandikie SafeNet au tumia Futa akaunti yangu kwenye programu.',
+}

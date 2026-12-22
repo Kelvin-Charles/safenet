@@ -38,8 +38,10 @@ PER_PAGE = 30
 EXPIRED_OK = {'mobile.login', 'mobile.config', 'mobile.me', 'mobile.language', 'mobile.web_link', 'mobile.delete_me', 'mobile.push_register',
               'mobile.push_unregister', 'mobile.push_config', 'mobile.alerts', 'mobile.alerts_count', 'mobile.plan_billing', 'mobile.plan_pay',
               'mobile.plan_payment', 'mobile.guides', 'mobile.guide', 'mobile.privacy', 'mobile.wallet', 'mobile.wallet_deposit',
-              'mobile.wallet_deposit_status'}      # what the app may still open when the SafeNet plan is over (to renew it)
-VIEWER_POSTS = {'mobile.login', 'mobile.web_link', 'mobile.guest_login', 'mobile.delete_me'}
+              'mobile.wallet_deposit_status', 'mobile.profile', 'mobile.profile_save', 'mobile.profile_password',
+              'mobile.profile_email'}      # what the app may still open when the SafeNet plan is over (to renew it)
+VIEWER_POSTS = {'mobile.login', 'mobile.web_link', 'mobile.guest_login', 'mobile.delete_me', 'mobile.profile_save',
+                'mobile.profile_password', 'mobile.profile_email'}
 
 
 def init(flask_app, core):

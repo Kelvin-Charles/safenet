@@ -111,6 +111,14 @@ class Session extends ChangeNotifier {
     await _store.write(key: 'token', value: token);
   }
 
+  /// Read the account again (after My profile changed the username).
+  Future<void> refreshMe() async {
+    try {
+      me = await api.get('/api/m/me');
+      notifyListeners();
+    } catch (_) {}
+  }
+
   Future<void> signInVoucher(String code) => _guest({'code': code});
 
   Future<void> _guest(Map<String, dynamic> body) async {

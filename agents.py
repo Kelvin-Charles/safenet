@@ -42,7 +42,7 @@ def init(flask_app, core):
 
 # ---------------------------------------------------------------- who may open what
 # the other pages that need to know an agent is signed in
-AGENT_ALSO = {'login', 'logout', 'signup', 'set_language', 'static'}
+AGENT_ALSO = {'login', 'logout', 'signup', 'set_language', 'static', 'profile.page', 'profile.confirm_email'}
 
 
 def guard():

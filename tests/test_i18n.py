@@ -12,7 +12,7 @@ found = {}
 for path in glob.glob('templates/**/*.html', recursive=True):
     for m in re.finditer(r'(?<![\w.])_' + LIT, open(path).read()):
         found.setdefault((m.group(1) if m.group(1) is not None else m.group(2)).replace("\\'", "'").replace('\\"', '"'), path)
-for path, fn in (('app.py', 'tr'), ('agents.py', 'tr'), ('tenancy.py', 'tr'), ('forms.py', 'L'), ('finance_pdf.py', 'tr'), ('mobile_api.py', 'tr'), ('mobile_more.py', 'tr')):
+for path, fn in (('app.py', 'tr'), ('agents.py', 'tr'), ('tenancy.py', 'tr'), ('forms.py', 'L'), ('finance_pdf.py', 'tr'), ('mobile_api.py', 'tr'), ('mobile_more.py', 'tr'), ('myprofile.py', 'tr')):
     if os.path.exists(path):
         for m in re.finditer(r'(?<![\w.])' + fn + LIT, open(path).read()):
             found.setdefault((m.group(1) if m.group(1) is not None else m.group(2)).replace("\\'", "'").replace('\\"', '"'), path)

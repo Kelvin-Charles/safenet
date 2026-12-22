@@ -64,6 +64,11 @@ for i in range(6):
     f.post('/forgot', data={'email': 'o@x.tz', 'csrf_token': tok(page)})
 assert len(mails) - n <= 2
 
+# a reset password signs out the browsers that were in with the old one
+assert c.get('/dashboard').status_code == 302
+r = c.get('/login'); c.post('/login', data={'username': 'owner', 'password': 'newpassword9', 'csrf_token': tok(r.text)})
+assert c.get('/dashboard').status_code == 200
+
 # deletes need the CSRF token, and staff never get the NAS secret
 assert c.post(f'/nas/delete/{NAS}').status_code == 400
 with app.app_context(): assert db.session.get(Nas, NAS) is not None

@@ -185,7 +185,8 @@ def inject_globals():
     }
 
 
-BILLING_ENDPOINTS = {'billing', 'billing_pay', 'billing_payment', 'billing_payment_status', 'logout', 'static'}
+BILLING_ENDPOINTS = {'billing', 'billing_pay', 'billing_payment', 'billing_payment_status', 'logout', 'static',
+                     'profile.page', 'profile.confirm_email'}
 
 
 app.before_request(agents.guard)          # first: an agent has no business, so the rules below are not for them
@@ -220,9 +221,9 @@ def block_suspended_tenants():
 # site also doesn't see the business-wide pages (earnings balance, all sites, customer accounts).
 VIEWER_PAGES = {'dashboard', 'live', 'api_live', 'payments', 'accounting', 'accounting_detail', 'vouchers',
                 'docs', 'logout', 'static', 'landing', 'stop_impersonating', 'portal', 'portal_logo', 'set_language', 'expenses', 'expenses_csv',
-                'finance_report', 'finance_report_pdf'}
+                'finance_report', 'finance_report_pdf', 'profile.page', 'profile.confirm_email'}
 VIEWER_BUSINESS_PAGES = VIEWER_PAGES | {'earnings', 'sites_page', 'users', 'auth_logs', 'switch_site'}
-VIEWER_CHANGES = {'switch_site', 'stop_impersonating', 'set_language'}      # the only POSTs a partner may make
+VIEWER_CHANGES = {'switch_site', 'stop_impersonating', 'set_language', 'profile.page'}      # the only POSTs a partner may make
 
 
 @app.before_request
@@ -363,6 +364,7 @@ def login():
             admin.last_login = datetime.utcnow()
             db.session.commit()
             login_user(admin)
+            myprofile.remember_password(admin)
             
             next_page = request.args.get('next', '')
             if not next_page.startswith('/') or next_page.startswith('//'):
@@ -12563,6 +12565,8 @@ import mobile_api  # noqa: E402
 import mobile_more  # noqa: E402,F401  (more of its routes)
 mobile_api.init(app, sys.modules[__name__])
 agents.init(app, sys.modules[__name__])
+import myprofile  # noqa: E402  (My profile: everyone's own login)
+myprofile.init(sys.modules[__name__])
 
 
 # Background jobs in the web server's workers (not in scripts, tests or `flask` commands)

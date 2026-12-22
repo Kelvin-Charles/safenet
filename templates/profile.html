@@ -1,0 +1,116 @@
+{% extends "base.html" %}
+
+{% block title %}{{ _('My profile') }} - {{ app_name }}{% endblock %}
+{% block page_title %}{{ _('My profile') }}{% endblock %}
+
+{% macro input(name, label, value='', type='text', error=None, help=None, auto=None) %}
+    <div class="mb-3">
+        <label class="form-label" for="f-{{ name }}">{{ label }}</label>
+        <input class="form-control {{ 'is-invalid' if error }}" id="f-{{ name }}" name="{{ name }}" type="{{ type }}" value="{{ value }}"
+               {% if auto %}autocomplete="{{ auto }}"{% endif %} {{ 'disabled' if acting }}>
+        {% if error %}<div class="invalid-feedback">{{ error }}</div>{% endif %}
+        {% if help %}<small class="form-text text-muted">{{ help }}</small>{% endif %}
+    </div>
+{% endmacro %}
+
+{% block content %}
+{% if acting %}<div class="alert alert-info"><i class="bi bi-info-circle"></i> {{ _('You are acting as this owner. They change their own login.') }}</div>{% endif %}
+<div class="row g-3">
+    <div class="col-lg-7">
+        <div class="card mb-3" id="details">
+            <div class="card-header"><i class="bi bi-person-circle"></i> {{ _('Your details') }}</div>
+            <div class="card-body">
+                <form method="POST" novalidate>
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                    <input type="hidden" name="action" value="details">
+                    {{ input('username', _('Username'), values.username if 'username' in values else me.username, error=errors.username,
+                             help=_('You log in with it, or with your email.'), auto='username') }}
+                    {% if agent %}
+                    <div class="row">
+                        <div class="col-md-7">{{ input('name', _('Your name'), values.name if 'name' in values else agent.name, error=errors.name) }}</div>
+                        <div class="col-md-5">{{ input('place', _('Town or area'), values.place if 'place' in values else (agent.place or '')) }}</div>
+                    </div>
+                    {% endif %}
+                    <div class="mb-3">
+                        <label class="form-label" for="f-language">{{ _('Language') }}</label>
+                        <select class="form-select" id="f-language" name="language" {{ 'disabled' if acting }}>
+                            <option value="en" {{ 'selected' if me.language != 'sw' }}>English</option>
+                            <option value="sw" {{ 'selected' if me.language == 'sw' }}>Kiswahili</option>
+                        </select>
+                    </div>
+                    <button class="btn btn-primary" type="submit" {{ 'disabled' if acting }}><i class="bi bi-check-circle"></i> {{ _('Save') }}</button>
+                </form>
+            </div>
+        </div>
+
+        <div class="card mb-3" id="password">
+            <div class="card-header"><i class="bi bi-key"></i> {{ _('Change password') }}</div>
+            <div class="card-body">
+                <form method="POST" novalidate>
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                    <input type="hidden" name="action" value="password">
+                    {% if errors.password %}<div class="alert alert-danger py-2">{{ errors.password }}</div>{% endif %}
+                    {{ input('current', _('Current password'), type='password', auto='current-password') }}
+                    <div class="row">
+                        <div class="col-md-6">{{ input('new', _('New password'), type='password', auto='new-password', help=_('At least 8 characters.')) }}</div>
+                        <div class="col-md-6">{{ input('confirm', _('Confirm password'), type='password', auto='new-password') }}</div>
+                    </div>
+                    <p class="small text-muted">{{ _('Other phones and computers signed in to your account are signed out, and the app asks for the new password.') }}</p>
+                    <button class="btn btn-primary" type="submit" {{ 'disabled' if acting }}><i class="bi bi-key"></i> {{ _('Change password') }}</button>
+                </form>
+            </div>
+        </div>
+
+        <div class="card mb-3" id="email">
+            <div class="card-header"><i class="bi bi-envelope"></i> {{ _('Email') }}</div>
+            <div class="card-body">
+                <p class="mb-3">{{ _('Now:') }} <strong>{{ me.email }}</strong></p>
+                <form method="POST" novalidate>
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                    <input type="hidden" name="action" value="email">
+                    <div class="row">
+                        <div class="col-md-7">{{ input('email', _('New email'), values.email or '', type='email', error=errors.email, auto='email') }}</div>
+                        <div class="col-md-5">{{ input('password', _('Your password'), type='password', auto='current-password') }}</div>
+                    </div>
+                    <p class="small text-muted">{{ _('We send a link to the new email. It changes when you open the link; until then you keep using this one.') }}</p>
+                    <button class="btn btn-outline-primary" type="submit" {{ 'disabled' if acting }}><i class="bi bi-send"></i> {{ _('Send the link') }}</button>
+                </form>
+            </div>
+        </div>
+    </div>
+
+    <div class="col-lg-5">
+        <div class="card mb-3">
+            <div class="card-header"><i class="bi bi-info-circle"></i> {{ _('Your account') }}</div>
+            <div class="card-body small">
+                <p class="mb-2">{{ _('Role:') }} <strong>{{ role }}</strong></p>
+                {% if me.tenant and not me.is_agent %}<p class="mb-2">{{ _('Business:') }} <strong>{{ me.tenant.name }}</strong></p>{% endif %}
+                <p class="mb-2">{{ _('Member since:') }} {{ me.created_at|local('%d %b %Y') if me.created_at else '-' }}</p>
+                <p class="mb-0">{{ _('Last login:') }} {{ me.last_login|local('%d %b %Y %H:%M') if me.last_login else '-' }}</p>
+            </div>
+        </div>
+        {% if agent %}
+        <div class="card mb-3">
+            <div class="card-header"><i class="bi bi-phone"></i> {{ _('Profit phone') }}</div>
+            <div class="card-body small">
+                <p class="mb-2"><strong>{{ agent.local_phone }}</strong></p>
+                <p class="mb-0 text-muted">{{ _('Your profit is sent to this number. To change it, call SafeNet: we check it is you first.') }}</p>
+            </div>
+        </div>
+        {% elif me.has_role('owner') and me.tenant %}
+        <div class="card mb-3">
+            <div class="card-body small">
+                <p class="mb-0">{{ _('The business name and phone are in') }} <a href="{{ url_for('tenant_settings') }}">{{ _('Settings') }}</a>.</p>
+            </div>
+        </div>
+        {% endif %}
+        {% if not me.is_superadmin %}
+        <div class="card border-danger-subtle">
+            <div class="card-body small">
+                <p class="mb-0 text-muted">{{ _('To delete your account, write to SafeNet or use Delete my account in the app.') }}</p>
+            </div>
+        </div>
+        {% endif %}
+    </div>
+</div>
+{% endblock %}
