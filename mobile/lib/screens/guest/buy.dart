@@ -177,6 +177,9 @@ class _CheckoutState extends State<_Checkout> {
 
   List get networks => widget.shop['networks'] as List;
 
+  /// Yas and some others refuse small payments: a network whose minimum is above this package's price can't be chosen.
+  bool _tooSmall(Map n) => num.parse('${widget.package['price']}') < ((n['min_amount'] as num?) ?? 0);
+
   @override
   void initState() {
     super.initState();
@@ -196,6 +199,7 @@ class _CheckoutState extends State<_Checkout> {
     if (local.length < 2) return;
     for (final n in networks) {
       if ((n['prefixes'] as List).contains(local.substring(0, 2))) {
+        if (_tooSmall(n)) return;      // the guest picks another network; the tile says why
         setState(() => network = n['id'] as String);
         return;
       }
@@ -304,18 +308,29 @@ class _CheckoutState extends State<_Checkout> {
                     const SizedBox(height: 8),
                     Wrap(spacing: 8, runSpacing: 8, children: [
                       for (final n in networks)
-                        SnChip(
-                          showCheckmark: false,
-                          avatar: ClipRRect(
-                            borderRadius: BorderRadius.circular(4),
-                            child: Image.network('${n['logo']}', width: 22, height: 22, fit: BoxFit.contain,
-                                errorBuilder: (_, _, _) => const Icon(Icons.account_balance_wallet_outlined, size: 18)),
+                        Opacity(
+                          opacity: _tooSmall(n) ? 0.45 : 1,
+                          child: SnChip(
+                            showCheckmark: false,
+                            avatar: ClipRRect(
+                              borderRadius: BorderRadius.circular(4),
+                              child: Image.network('${n['logo']}', width: 22, height: 22, fit: BoxFit.contain,
+                                  errorBuilder: (_, _, _) => const Icon(Icons.account_balance_wallet_outlined, size: 18)),
+                            ),
+                            label: Text(_tooSmall(n)
+                                ? '${n['name']} · ${S.t('from')} ${money(n['min_amount'] as num, '${p['currency']}')}'
+                                : '${n['name']}'),
+                            selected: network == n['id'],
+                            onSelected: _tooSmall(n) ? null : (_) => setState(() => network = n['id'] as String),
                           ),
-                          label: Text('${n['name']}'),
-                          selected: network == n['id'],
-                          onSelected: (_) => setState(() => network = n['id'] as String),
                         ),
                     ]),
+                    if (networks.any((n) => _tooSmall(n as Map)))
+                      Padding(
+                        padding: const EdgeInsets.only(top: 6),
+                        child: Text(S.t('Some networks only take bigger payments. Choose another network or a bigger package.'),
+                            style: t.textTheme.bodySmall?.copyWith(color: t.colorScheme.outline)),
+                      ),
                   ],
                   if (widget.shop['can_gift'] == true) ...[
                     const SizedBox(height: 8),

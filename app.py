@@ -94,6 +94,7 @@ PLATFORM_KNOBS = (
 )
 _KNOB_DEFAULTS = {key: getattr(Config, key) for key, *_ in PLATFORM_KNOBS}
 _knobs_loaded_at = [0.0]
+NETWORK_MIN_MAX = 1_000_000      # highest minimum the platform admin may set for a network (TZS)
 
 
 def _apply_platform_settings(force=False):
@@ -103,9 +104,12 @@ def _apply_platform_settings(force=False):
     _knobs_loaded_at[0] = time.time()
     try:
         rows = {r.key: r.value for r in PlatformSetting.query.filter(PlatformSetting.key.in_([f'cfg:{k}' for k, *_ in PLATFORM_KNOBS]))}
+        mins = {r.key[7:]: r.value for r in PlatformSetting.query.filter(PlatformSetting.key.like('netmin:%'))}
     except Exception:
         db.session.rollback()
         return
+    # smallest payment per mobile-money network, set in Platform: Billing (else the built-in one, e.g. Yas 1,000)
+    Config.NETWORK_MIN_SAVED = {k: int(v) for k, v in mins.items() if k in portal_ui.NETWORKS and (v or '').isdigit()}
     for key, _label, kind, _lo, _hi in PLATFORM_KNOBS:
         raw = rows.get(f'cfg:{key}')
         try:
@@ -11974,6 +11978,8 @@ def platform_billing():
                            omada_hosted=_omada_hosted_available(),
                            knobs=[(key, label, getattr(Config, key), _KNOB_DEFAULTS[key], kind is float)
                                   for key, label, kind, _lo, _hi in PLATFORM_KNOBS],
+                           network_minimums=[(key, info['name'], paylib.network_minimum(key), paylib.NETWORK_MIN_DEFAULTS.get(key, 0),
+                                              key in Config.NETWORK_MIN_SAVED) for key, info in portal_ui.NETWORKS.items()],
                            switches={'CLICKPESA_PAYOUTS': "Off: businesses can't choose Lipa Namba, and payouts go through Snippe only."})
 
 
@@ -12026,6 +12032,39 @@ def platform_settings_save():
     _apply_platform_settings(force=True)
     flash('Platform settings saved. New trials, fees and SMS use them from now on.', 'success')
     return redirect(url_for('platform_billing') + '#platform-settings')
+
+
+@app.route('/platform/network-minimums', methods=['POST'])
+@login_required
+@superadmin_required
+def platform_network_minimums():
+    """Smallest payment each mobile-money network accepts (Yas: TZS 1,000). Cheaper packages can't pick that network."""
+    _check_csrf()
+    back = redirect(url_for('platform_billing') + '#network-minimums')
+    values = {}
+    for key, info in portal_ui.NETWORKS.items():
+        raw = (request.form.get(f'min_{key}') or '').strip().replace(',', '')
+        if raw == '':
+            values[key] = None                  # empty: back to the built-in minimum
+            continue
+        if not raw.isdigit() or int(raw) > NETWORK_MIN_MAX:
+            flash(f"{info['name']}: enter a whole amount from 0 to {NETWORK_MIN_MAX:,}.", 'danger')
+            return back
+        values[key] = int(raw)
+    for key, value in values.items():
+        row = db.session.get(PlatformSetting, f'netmin:{key}')
+        if value is None:
+            if row:
+                db.session.delete(row)
+            continue
+        row = row or PlatformSetting(key=f'netmin:{key}')
+        row.value = str(value)
+        db.session.add(row)
+    db.session.commit()
+    _apply_platform_settings(force=True)
+    log.info('Network minimums set to %s by %s', values, current_user.username)
+    flash('Minimum payments saved. Login pages and the app use them from now on.', 'success')
+    return back
 
 
 @app.route('/platform/omada-admin', methods=['POST'])

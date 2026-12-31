@@ -190,6 +190,8 @@ class S {
     "Pay with mobile money. The code is yours straight away.": "Lipa kwa pesa ya simu. Vocha ni yako papo hapo.",
     "Buying isn't available here right now. Ask {name}.": "Kununua hakupatikani hapa kwa sasa. Uliza {name}.",
     "Choose your mobile-money network.": "Chagua mtandao wako wa pesa ya simu.",
+    "from": "kuanzia",
+    "Some networks only take bigger payments. Choose another network or a bigger package.": "Baadhi ya mitandao inapokea malipo makubwa tu. Chagua mtandao mwingine au kifurushi kikubwa zaidi.",
     "We didn't hear back about your payment. If money left your account, the code comes by SMS.": "Hatujapata jibu la malipo yako. Kama pesa imekatwa, vocha itakuja kwa SMS.",
     "Number that pays": "Namba inayolipa",
     "Pay with": "Lipa kwa",

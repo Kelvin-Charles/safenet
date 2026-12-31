@@ -64,7 +64,7 @@ with app.app_context():
     pk = {p['id']: p for p in appmod._guest_packages(tenant, MAIN)}
     assert pk[P1]['price'] == '800' and pk[P1]['old_price'] == '1000'
     assert pk[P3]['price'] == '2400' and pk[P3]['validity_minutes'] == 3 * 1440          # the newer offer
-    pay, err, _ = _start_purchase(tenant, CAFE, db.session.get(Package, P1), '0712000002')
+    pay, err, _ = _start_purchase(tenant, CAFE, db.session.get(Package, P1), '0684000002')
     assert err is None and pay.amount == 800 and pay.customer_fee == 21 and asked[-1] == 821     # Snippe's share on the lower price
     assert pay.fee_amount == pay.amount * appmod._fee_percent(tenant) / 100
 # guests see it: the MikroTik login page shows the old price struck out and the offer

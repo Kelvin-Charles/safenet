@@ -34,7 +34,7 @@ with app.app_context():
     pkg = Package.query.filter_by(tenant_id=TID).one(); site = tenant_sites(TID)[0]
 
     # the request times out: the guest waits for the PIN, the payment stays pending (not failed)
-    p, error, status = _start_purchase(t, site.id, pkg, '0712765209', None)
+    p, error, status = _start_purchase(t, site.id, pkg, '0684765209', None)
     assert error is None and status == 200 and p.status == 'pending' and p.provider_id is None, (error, p.status)
     REF = p.reference
     remote[REF]['status'] = 'completed'
@@ -51,7 +51,7 @@ with app.app_context():
     remote['SN1D614AFEE042'] = {'reference': 'SN179325', 'status': 'completed', 'metadata': {'order_reference': 'SN1D614AFEE042'},
                                 'amount': {'value': 513}}
     # a guest who left before entering the PIN: Snippe says it expired
-    p2, _, _ = _start_purchase(t, site.id, pkg, '0712765210', None)
+    p2, _, _ = _start_purchase(t, site.id, pkg, '0684765210', None)
     remote[p2.reference]['status'] = 'expired'
     # a request that never reached Snippe at all, half an hour ago
     lost = Payment(tenant_id=TID, reference='SNNEVERARRIVED', package_name='EMERGENCY', validity_minutes=360, phone='255712765211',
@@ -66,7 +66,7 @@ with app.app_context():
     n = Payment.query.filter_by(reference='SNNEVERARRIVED').one()
     assert n.status == 'failed' and 'did not reach' in n.message
     # only what needs it: a recent pending payment that was just checked isn't asked again
-    p3, _, _ = _start_purchase(t, site.id, pkg, '0712765212', None)
+    p3, _, _ = _start_purchase(t, site.id, pkg, '0684765212', None)
     Payment.query.filter_by(reference=p3.reference).update({'checked_at': datetime.utcnow()}); db.session.commit()
     calls = []
     snippe.find_payment = lambda ref, creds, pages=5: calls.append(ref) or remote.get(ref)
@@ -76,7 +76,7 @@ with app.app_context():
 # Snippe's webhook for a payment we never got Snippe's id for: found by our reference, but only when it's signed
 c = app.test_client()
 with app.app_context():
-    p4, _, _ = _start_purchase(db.session.get(Tenant, TID), tenant_sites(TID)[0].id, Package.query.first(), '0712765213', None)
+    p4, _, _ = _start_purchase(db.session.get(Tenant, TID), tenant_sites(TID)[0].id, Package.query.first(), '0684765213', None)
     REF4 = p4.reference
 remote[REF4]['status'] = 'completed'
 body = json.dumps({'type': 'payment.completed', 'data': {'reference': 'snp-' + REF4, 'metadata': {'order_reference': REF4}}})

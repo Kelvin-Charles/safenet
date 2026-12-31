@@ -40,6 +40,29 @@
     </div>
 </div>
 
+<div class="card" id="network-minimums">
+    <div class="card-header"><i class="bi bi-cash-coin"></i> Minimum payment per network</div>
+    <div class="card-body">
+        <p class="small text-muted">The smallest payment each mobile-money network accepts (Yas refuses less than TZS 1,000).
+            When a package costs less, guests can't choose that network on the login pages or in the app, and pay with another one.
+            Applies to SafeNet Pay and to businesses with their own ClickPesa or Snippe account. 0 = no minimum; leave empty for the built-in value.</p>
+        <form method="POST" action="{{ url_for('platform_network_minimums') }}" class="row g-3">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            {% for key, name, value, default, saved in network_minimums %}
+            <div class="col-md-3 col-sm-6">
+                <label class="form-label small mb-1" for="min_{{ key }}">{{ name }} (TZS)</label>
+                <input class="form-control" type="number" id="min_{{ key }}" name="min_{{ key }}" min="0" step="1"
+                       value="{{ value if saved else '' }}" placeholder="{{ '{:,}'.format(default) }}">
+                <small class="text-muted">{% if saved %}Set here{% else %}Built-in: {{ 'TZS {:,}'.format(value) if value else 'no minimum' }}{% endif %}</small>
+            </div>
+            {% endfor %}
+            <div class="col-12">
+                <button class="btn btn-primary" type="submit"><i class="bi bi-check-circle"></i> Save minimums</button>
+            </div>
+        </form>
+    </div>
+</div>
+
 <div class="card">
     <div class="card-header"><i class="bi bi-phone"></i> SafeNet Pay: mobile-money provider</div>
     <div class="card-body">

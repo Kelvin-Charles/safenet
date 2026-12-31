@@ -42,11 +42,23 @@ def name(account):
     return PROVIDERS.get(account.provider, account.provider) if account else ''
 
 
+# The smallest payment a network itself accepts, whatever the provider (Yas refuses less than TZS 1,000).
+# The platform admin can change these in Platform: Billing (Config.NETWORK_MIN_SAVED).
+NETWORK_MIN_DEFAULTS = {'mixx': 1000}
+
+
+def network_minimum(network_id, listed=0):
+    """Minimum payment for a network: the platform admin's, else the higher of the built-in and the .env one."""
+    saved = getattr(Config, 'NETWORK_MIN_SAVED', None) or {}
+    if network_id in saved:
+        return saved[network_id]
+    return max(int(listed or 0), NETWORK_MIN_DEFAULTS.get(network_id, 0))
+
+
 def networks(account):
     """Mobile-money networks guests can pay with, and their minimum amounts."""
-    if account is not None and account.provider == 'snippe':
-        return portal_ui.parse_networks(Config.SNIPPE_NETWORKS)
-    return portal_ui.parse_networks(Config.PAYMENT_NETWORKS)
+    spec = Config.SNIPPE_NETWORKS if account is not None and account.provider == 'snippe' else Config.PAYMENT_NETWORKS
+    return [{**n, 'min_amount': network_minimum(n['id'], n['min_amount'])} for n in portal_ui.parse_networks(spec)]
 
 
 def test(account):
