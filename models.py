@@ -1057,11 +1057,13 @@ class AgentWithdrawal(db.Model):
 
 
 class WalletDeposit(db.Model):
-    """Money a business adds to its SafeNet Pay balance by mobile money, for SMS and its SafeNet plan (not withdrawable)."""
+    """Money a business adds to its SafeNet Pay balance by mobile money, for SMS and its SafeNet plan (not withdrawable),
+    or an agent adds to their profit balance (agent_id, no business) to reach what a withdrawal needs."""
     __tablename__ = 'wallet_deposits'
 
     id = db.Column(db.Integer, primary_key=True)
-    tenant_id = db.Column(db.Integer, db.ForeignKey('tenants.id', ondelete='CASCADE'), nullable=False, index=True)
+    tenant_id = db.Column(db.Integer, db.ForeignKey('tenants.id', ondelete='CASCADE'), nullable=True, index=True)
+    agent_id = db.Column(db.Integer, db.ForeignKey('agents.id', ondelete='CASCADE'), nullable=True, index=True)
     amount = db.Column(db.Numeric(10, 2), nullable=False)                     # what the balance gets
     fee_amount = db.Column(db.Numeric(10, 2), nullable=False, default=0, server_default='0')   # mobile-money fee, on top
     currency = db.Column(db.String(3), nullable=False, default='TZS')

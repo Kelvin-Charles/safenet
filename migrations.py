@@ -93,6 +93,17 @@ def run():
     # Payments in both modes (phase 3)
     # Agents (their tables are new: db.create_all makes them)
     _add_column('admins', 'agent_id', 'INTEGER NULL')
+    # Agents deposit too (to reach a withdrawal): a deposit has a business or an agent
+    if 'wallet_deposits' in inspect(db.engine).get_table_names():
+        _add_column('wallet_deposits', 'agent_id', 'INTEGER NULL')
+        tid = next(c for c in inspect(db.engine).get_columns('wallet_deposits') if c['name'] == 'tenant_id')
+        if not tid['nullable'] and db.engine.dialect.name == 'mysql':
+            db.session.execute(text('ALTER TABLE wallet_deposits MODIFY tenant_id INTEGER NULL'))
+            db.session.commit()
+            print('migrate: wallet_deposits.tenant_id may be empty (agent deposits)')
+        if 'ix_wallet_deposits_agent_id' not in _indexes('wallet_deposits'):
+            db.session.execute(text('CREATE INDEX ix_wallet_deposits_agent_id ON wallet_deposits (agent_id)'))
+            db.session.commit()
     _add_column('tenants', 'agent_id', 'INTEGER NULL')
     _add_column('tenants', 'agent_trial_extended_at', 'DATETIME NULL')
     _add_column('subscription_payments', 'agent_id', 'INTEGER NULL')

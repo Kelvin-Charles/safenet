@@ -21,7 +21,7 @@ from sqlalchemy import func
 
 import snippe
 from i18n import tr
-from models import (db, Admin, Agent, AgentPrice, AgentWithdrawal, BillingPlan, SubscriptionPayment, Tenant)
+from models import (db, Admin, Agent, AgentPrice, AgentWithdrawal, BillingPlan, SubscriptionPayment, Tenant, WalletDeposit)
 from tenancy import current_tenant, superadmin_required
 
 log = logging.getLogger('safenet.agents')
@@ -32,6 +32,7 @@ WELCOME_DAYS = 7             # how long the link to choose the first password wo
 TRIAL_EXTRA_DAYS = 7         # an agent can give a customer's free trial this many more days, once
 CUSTOMERS_PER_DAY = 20       # an agent can register this many in a day
 TOO_HIGH = 10                # a price above this many times SafeNet's is taken as a typing mistake
+DEPOSIT_LEAST = snippe.MIN_AMOUNT   # an agent may add as little as the provider takes (Yas still needs 1,000)
 
 
 def init(flask_app, core):
@@ -129,12 +130,17 @@ def profits(agent_id=None, pf=None):
     return q.filter(SubscriptionPayment.agent_id == agent_id) if agent_id else q
 
 
+def deposited(agent_id):
+    """What an agent added by mobile money (to reach a withdrawal: e.g. 6,000 of profit + 500 = 5,000 out + the 1,500 fee)."""
+    return _sum(WalletDeposit.query.filter(WalletDeposit.agent_id == agent_id, WalletDeposit.status == 'paid'), WalletDeposit.amount)
+
+
 def balance(agent_id):
-    """(what can be taken out, earned so far, taken out or asked for)"""
+    """(what can be taken out, earned so far, taken out or asked for). Deposits count as what can be taken out."""
     earned = _sum(profits(agent_id), SubscriptionPayment.agent_amount)
     out = _sum(AgentWithdrawal.query.filter(AgentWithdrawal.agent_id == agent_id,
                                             AgentWithdrawal.status.in_(('requested', 'sending', 'paid'))), AgentWithdrawal.amount)
-    return earned - out, earned, out
+    return earned + deposited(agent_id) - out, earned, out
 
 
 def total_owed():
@@ -574,12 +580,19 @@ def earnings():
     left, earned, out = balance(agent.id)
     inside = profits(agent.id, pf)
     fee = A._withdraw_fee('mobile') or Decimal(0)
+    least = A._min_withdrawal('mobile')
+    for d in WalletDeposit.query.filter_by(agent_id=agent.id, status='pending').limit(3):
+        A._refresh_deposit(d.reference)
+    short = max(int(least + fee - left), 0)          # what to add to make the smallest withdrawal
     return render_template('agents/earnings.html', agent=agent, pf=pf, balance=left, earned=earned, out=out,
+                           short=short, add=max(short, DEPOSIT_LEAST) if short else DEPOSIT_LEAST, deposit_least=DEPOSIT_LEAST,
+                           deposit_most=A.DEPOSIT_MAX, deposited=deposited(agent.id), ready=A.paylib.is_ready(A._platform_account()),
+                           deposits=WalletDeposit.query.filter_by(agent_id=agent.id).order_by(WalletDeposit.id.desc()).limit(20).all(),
                            within=_sum(inside, SubscriptionPayment.agent_amount),
                            payments=inside.order_by(SubscriptionPayment.paid_at.desc()).limit(500 if pf['on'] else 100).all(),
                            withdrawals=AgentWithdrawal.query.filter(AgentWithdrawal.agent_id == agent.id, *A._within(pf, AgentWithdrawal.created_at))
                            .order_by(AgentWithdrawal.id.desc()).limit(100).all(),
-                           fee=fee, least=A._min_withdrawal('mobile'), most=max(int(left - fee), 0))
+                           fee=fee, least=least, most=max(int(left - fee), 0))
 
 
 @bp.route('/agent/withdraw', methods=['POST'])
@@ -615,6 +628,37 @@ def withdraw():
                 'If this was not you, change your password now and call SafeNet.\n')
     flash(tr('Withdrawal of {amount} requested. SafeNet will send it to {phone}.', amount=f'TZS {amount:,.0f}', phone=agent.local_phone), 'success')
     return back
+
+
+@bp.route('/agent/deposit', methods=['POST'])
+@agent_required
+def deposit():
+    """Add money to the balance by mobile money, e.g. the little that is missing for a withdrawal."""
+    A._check_csrf()
+    agent = current_user.agent
+    d, amount, problem = A._start_deposit(None, request.form.get('amount'), request.form.get('phone') or agent.phone,
+                                          agent=agent, least=DEPOSIT_LEAST)
+    if problem:
+        flash(problem, 'danger')
+        return redirect(url_for('agents.earnings') + '#deposit')
+    return redirect(url_for('agents.deposit_wait', reference=d.reference))
+
+
+def _my_deposit(reference):
+    return WalletDeposit.query.filter_by(reference=reference, agent_id=current_user.agent_id).first_or_404()
+
+
+@bp.route('/agent/deposits/<reference>')
+@agent_required
+def deposit_wait(reference):
+    return render_template('agents/deposit_wait.html', d=_my_deposit(reference))
+
+
+@bp.route('/agent/deposits/<reference>/status')
+@agent_required
+def deposit_status(reference):
+    d = A._refresh_deposit(_my_deposit(reference).reference)
+    return {'status': d.status, 'message': d.message or '', 'balance': f'TZS {balance(d.agent_id)[0]:,.0f}'}
 
 
 # ---------------------------------------------------------------- sending agents their money (the platform admin)

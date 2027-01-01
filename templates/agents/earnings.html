@@ -29,10 +29,28 @@
                     <button class="btn btn-primary mt-3" type="submit"><i class="bi bi-send"></i> {{ _('Withdraw') }}</button>
                 </form>
                 {% else %}
-                <p class="text-muted mb-0">{{ _('You can withdraw once your balance is at least {amount}.', amount=tzs(least + fee)) }}</p>
+                <p class="text-muted mb-0">{{ _('You can withdraw once your balance is at least {amount}.', amount=tzs(least + fee)) }}
+                    {% if short %}<strong class="d-block mt-1 text-body">{{ _('Add {amount} below to withdraw now.', amount='TZS ' ~ tzs(short)) }}</strong>{% endif %}</p>
                 {% endif %}
             </div>
         </div>
+        {% if ready %}
+        <div class="card mb-3" id="deposit">
+            <div class="card-header"><i class="bi bi-plus-circle"></i> {{ _('Add money') }}</div>
+            <div class="card-body">
+                <p class="small text-muted">{{ _('Pay into your balance by mobile money, for example the little that is missing for a withdrawal. It can be withdrawn with your profit.') }}</p>
+                <form method="POST" action="{{ url_for('agents.deposit') }}" autocomplete="off">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                    <label class="form-label" for="dep_amount">{{ _('Amount') }} (TZS)</label>
+                    <input id="dep_amount" name="amount" type="number" inputmode="numeric" min="{{ deposit_least }}" max="{{ deposit_most }}" value="{{ add }}" class="form-control" required>
+                    <small class="text-muted">{{ _('From {least}. Yas (Mixx) payments start from 1,000. The mobile-money fee is added on top.', least=tzs(deposit_least)) }}</small>
+                    <label class="form-label mt-2" for="dep_phone">{{ _('Number that pays') }}</label>
+                    <input id="dep_phone" name="phone" type="tel" inputmode="tel" class="form-control" value="{{ agent.local_phone }}" required>
+                    <button class="btn btn-outline-primary mt-3" type="submit"><i class="bi bi-phone"></i> {{ _('Pay') }}</button>
+                </form>
+            </div>
+        </div>
+        {% endif %}
     </div>
     <div class="col-lg-8">
         <div class="card mb-3">
@@ -49,6 +67,21 @@
                 {% else %}<p class="text-muted mb-0">{{ _('No profit yet. It is added here when a customer pays for a plan you priced above SafeNet.') }}</p>{% endif %}
             </div>
         </div>
+        {% if deposits %}
+        <div class="card mb-3">
+            <div class="card-header"><i class="bi bi-plus-circle"></i> {{ _('Money you added') }}</div>
+            <div class="card-body"><div class="table-responsive"><table class="table table-sm align-middle mb-0">
+                <thead><tr><th>{{ _('Date') }}</th><th class="text-end">{{ _('Amount') }}</th><th>{{ _('From') }}</th><th>{{ _('Status') }}</th></tr></thead>
+                <tbody>{% for d in deposits %}
+                <tr><td class="text-nowrap"><small>{{ d.created_at|local('%d %b %Y %H:%M') }}</small></td>
+                    <td class="text-end">{{ tzs(d.amount) }}</td><td>{{ d.phone }}</td>
+                    <td>{% if d.status == 'paid' %}<span class="badge bg-success">{{ _('Received') }}</span>
+                        {% elif d.status == 'pending' %}<a href="{{ url_for('agents.deposit_wait', reference=d.reference) }}" class="badge bg-warning text-dark text-decoration-none">{{ _('Pending') }}</a>
+                        {% elif d.status == 'review' %}<span class="badge bg-info text-dark">{{ _('Being checked') }}</span>
+                        {% else %}<span class="badge bg-secondary">{{ _('Not paid') }}</span>{% endif %}</td></tr>
+                {% endfor %}</tbody></table></div></div>
+        </div>
+        {% endif %}
         {% if withdrawals %}
         <div class="card">
             <div class="card-header"><i class="bi bi-clock-history"></i> {{ _('Withdrawals') }}</div>

@@ -11770,6 +11770,9 @@ def _refresh_deposit(reference, force=False):
                 else:
                     d.status, d.paid_at = 'paid', now
                     db.session.flush()
+                    if d.tenant_id is None:       # an agent's deposit: their earnings page shows it
+                        db.session.commit()
+                        return d
                     total = f'{d.currency} {tenant_balance(d.tenant_id)[0]:,.0f}'
                     notify(d.tenant_id, 'billing', {
                         'en': (f'Deposit received: {d.currency} {d.amount:,.0f}', f'Your balance is now {total}. Ref {d.reference}.'),
@@ -11798,8 +11801,9 @@ def wallet():
                            deposits=scoped(WalletDeposit).order_by(WalletDeposit.id.desc()).limit(50).all())
 
 
-def _start_deposit(tenant, amount, phone):
-    """Check and send a deposit's PIN prompt (the web page and the app): (deposit or None, amount, what is wrong or None)."""
+def _start_deposit(tenant, amount, phone, agent=None, least=DEPOSIT_MIN):
+    """Check and send a deposit's PIN prompt (the web page and the app): (deposit or None, amount, what is wrong or None).
+    With `agent` (and tenant None) the money goes to that agent's profit balance."""
     try:
         amount = int(str(amount or '').replace(',', '').strip())
     except ValueError:
@@ -11807,28 +11811,30 @@ def _start_deposit(tenant, amount, phone):
     phone = _normalize_tz_phone(str(phone or ''))
     account = _platform_account()
     fee = _customer_fee(account, Decimal(amount)) if amount > 0 else Decimal(0)
+    who = f'agent:{agent.id}' if agent is not None else f'tenant:{tenant.id}'
     problem = None
-    if not DEPOSIT_MIN <= amount <= DEPOSIT_MAX:
-        problem = tr('Enter an amount from {least} to {most}.', least=f'{DEPOSIT_MIN:,}', most=f'{DEPOSIT_MAX:,}')
+    if not least <= amount <= DEPOSIT_MAX:
+        problem = tr('Enter an amount from {least} to {most}.', least=f'{least:,}', most=f'{DEPOSIT_MAX:,}')
     elif not phone:
         problem = tr('Enter a valid mobile money number, e.g. 0712 345 678.')
     elif not paylib.is_ready(account):
         problem = tr('Online payment is not available right now. Please contact SafeNet.')
     else:
         problem = check_network(phone, None, Decimal(amount) + fee, networks=paylib.networks(account))
-    if not problem and _rate_limited('deposit', f'tenant:{tenant.id}', 10, 60):
+    if not problem and _rate_limited('deposit', who, 10, 60):
         problem = tr('Too many tries. Please wait a while and try again.')
     if problem:
         return None, amount, problem
-    _rate_hit('deposit', f'tenant:{tenant.id}')
-    d = WalletDeposit(tenant_id=tenant.id, amount=Decimal(amount), fee_amount=fee, currency=tenant.currency or 'TZS', phone=phone,
-                      method=account.provider, reference='DP' + secrets.token_hex(6).upper(), created_by_id=current_user.id)
+    _rate_hit('deposit', who)
+    d = WalletDeposit(tenant_id=tenant.id if tenant is not None else None, agent_id=agent.id if agent is not None else None,
+                      amount=Decimal(amount), fee_amount=fee, currency=(tenant.currency if tenant is not None else None) or 'TZS',
+                      phone=phone, method=account.provider, reference='DP' + secrets.token_hex(6).upper(), created_by_id=current_user.id)
     db.session.add(d)
     db.session.commit()
     try:
         tx = paylib.start(account, d.pushed, phone, d.reference,
                           webhook_url=_link('snippe_webhook') if account.provider == 'snippe' else None,
-                          payer=(tenant.name, 'SafeNet deposit'))
+                          payer=((tenant.name if tenant is not None else agent.name), 'SafeNet deposit'))
         d.provider_id, d.channel, d.provider_status = tx['provider_id'], tx['channel'], tx['provider_status']
     except paylib.PaymentError as e:
         if not e.unsure:           # unsure: the PIN prompt may well have gone out, so it's checked until known

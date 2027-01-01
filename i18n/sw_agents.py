@@ -131,4 +131,17 @@ SW = {
     'last sale {date}': 'mauzo ya mwisho {date}',
     'no sales yet': 'bado hakuna mauzo',
     '{n} online': '{n} mtandaoni',
+    # agents add money to their balance
+    'Add money': 'Ongeza pesa',
+    'Add {amount} below to withdraw now.': 'Ongeza {amount} hapa chini ili utoe sasa.',
+    'From {least}. Yas (Mixx) payments start from 1,000. The mobile-money fee is added on top.':
+        'Kuanzia {least}. Malipo ya Yas (Mixx) yanaanzia 1,000. Ada ya pesa ya simu inaongezwa juu.',
+    'Money you added': 'Pesa ulizoongeza',
+    'Not paid': 'Haijalipwa',
+    'Number that pays': 'Namba inayolipa',
+    'Pay': 'Lipa',
+    'Pay into your balance by mobile money, for example the little that is missing for a withdrawal. It can be withdrawn with your profit.':
+        'Lipa kwenye salio lako kwa pesa ya simu, kwa mfano kiasi kidogo kinachopungua ili utoe. Kinaweza kutolewa pamoja na faida yako.',
+    'Received': 'Imepokelewa',
+    'Back to my profit': 'Rudi kwenye faida yangu',
 }
